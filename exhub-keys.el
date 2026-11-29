@@ -55,7 +55,11 @@
 ;;; Code:
 
 (require 'exhub)
-(require 'exhub-gherkin)
+
+;; `exhub-gherkin' pulls in Org (~0.6 s on this machine) and the tree below
+;; only names its preview command, so let the autoload fetch it on first use.
+(autoload 'exhub-gherkin-preview "exhub-gherkin"
+  "Preview the Gherkin feature at point." t)
 
 (declare-function which-key-add-key-based-replacements "which-key"
                   (key-sequence replacement &rest more))

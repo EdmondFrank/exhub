@@ -34,7 +34,18 @@
 (require 'subr-x)
 (require 'markdown-mode)
 (require 'exhub)
-(require 'magit)
+
+;; Magit is only used by the diff/review commands near the end of this file.
+;; Requiring it here meant that `exhub-tool' -- and therefore every startup --
+;; pulled in ~0.8 s of Magit and `message' behind it, so load it on demand
+;; instead.  `with-eval-after-load' below still installs the key when it comes.
+(declare-function magit-get-current-branch "magit" (&optional remote))
+(declare-function magit-toplevel "magit" (directory))
+(declare-function magit-merge-preview "magit-merge" (rev))
+
+(defun exhub-chat--require-magit ()
+  "Load Magit for the commands that build diff and review buffers."
+  (require 'magit nil t))
 
 (defgroup exhub-chat nil
   "Exhub Chat group."
@@ -520,6 +531,7 @@ point and no existing text is removed."
 Uses `magit-diff-range' for a native Magit diff view with full
 section folding, hunk navigation, and staging integration."
   (interactive (list (read-string "Enter target branch: ")))
+  (exhub-chat--require-magit)
   (let ((current-branch (magit-get-current-branch)))
     (magit-diff-range (format "%s...%s" target-branch current-branch))
     ;; Return the active magit-diff buffer so callers can extract text.
@@ -558,6 +570,7 @@ section folding, hunk navigation, and staging integration."
 (defun exhub-chat-generate-pull-review ()
   "Generate a code review from a Magit merge preview."
   (interactive)
+  (exhub-chat--require-magit)
   (let* ((buffer (generate-new-buffer (format "*exhub-chat-pull-review-buffer*")))
          (target-branch (read-string "Enter target branch: "))
          (magit-buffer (magit-merge-preview target-branch)))
