@@ -390,11 +390,57 @@ defmodule Exhub.Router.ConfigTest do
     end
   end
 
+  describe "minimax models" do
+    setup do
+      original = Application.get_env(:exhub, :minimax_api_key)
+      Application.put_env(:exhub, :minimax_api_key, "minimax-test-key")
+
+      on_exit(fn ->
+        if original == nil,
+          do: Application.delete_env(:exhub, :minimax_api_key),
+          else: Application.put_env(:exhub, :minimax_api_key, original)
+      end)
+
+      :ok
+    end
+
+    test "routes the M3 family to the MiniMax CN endpoint" do
+      for model <- ["minimax-m3.1-flash", "minimax-m3"] do
+        assert Config.provider_for_model(model) == :minimaxi
+        assert Config.get_model_target(model) == "https://api.minimax.cn/v1"
+      end
+    end
+
+    test "resolves the MiniMax api key" do
+      assert Config.get_model_api_key("minimax-m3.1-flash") == "minimax-test-key"
+    end
+
+    test "sends plain Bearer authorization for MiniMax models" do
+      headers = Config.get_auth_headers("minimax-m3.1-flash", :openai)
+
+      assert {"authorization", "Bearer minimax-test-key"} in headers
+      refute Enum.any?(headers, fn {name, _} -> name == "X-Failover-Enabled" end)
+    end
+
+    test "targets the MiniMax Anthropic-compatible endpoint" do
+      assert Config.get_anthropic_target("minimax-m3.1-flash") ==
+               "https://api.minimax.cn/anthropic/v1"
+
+      assert Config.get_anthropic_target("minimax-m2.1") ==
+               "https://api.minimax.cn/anthropic/v1"
+    end
+  end
+
   describe "resolve_model_alias/1" do
     test "resolves Gitee AI upstream aliases" do
       assert Config.resolve_model_alias("deepseek-v4-flash") == "deepseek-v4-flash-0731"
       assert Config.resolve_model_alias("deepseek-v4-pro") == "deepseek-v4-pro-0813"
       assert Config.resolve_model_alias("deepseek-v4.1-flash") == "deepseek-v4.1-flash-1017"
+    end
+
+    test "resolves MiniMax upstream model ids" do
+      assert Config.resolve_model_alias("minimax-m3.1-flash") == "MiniMax-M3.1-Flash"
+      assert Config.resolve_model_alias("minimax-m3") == "MiniMax-M3"
     end
 
     test "returns the model unchanged when no alias exists" do

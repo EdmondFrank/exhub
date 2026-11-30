@@ -41,7 +41,7 @@ defmodule Exhub.LLMModels do
   @providers %{
     giteeai: "https://api.moark.com/v1",
     kimi: "https://api.kimi.com/coding/v1",
-    minimaxi: "https://api.minimaxi.com/v1",
+    minimaxi: "https://api.minimax.cn/v1",
     mimo: "https://token-plan-sgp.xiaomimimo.com/v1",
     openrouter: "https://openrouter.ai/api/v1",
     local: "http://localhost:8765/v1",
@@ -132,7 +132,17 @@ defmodule Exhub.LLMModels do
     "mimo-v2.5"
   ]
 
-  @minimax_models ["minimax-m2.7", "minimax-m2-preview"]
+  # Served by the MiniMax open platform (api.minimax.cn) directly. These names
+  # shadow the same ids in @giteeai_models — `model_provider/1` and
+  # `Router.Config.provider_for_model/1` both exclude them from the Gitee AI
+  # route. The capitalised ids (`MiniMax-M3.1-Flash`, listed in
+  # @giteeai_models) stay billed through the Gitee AI pool.
+  @minimax_models [
+    "minimax-m3.1-flash",
+    "minimax-m3",
+    "minimax-m2.7",
+    "minimax-m2-preview"
+  ]
 
   # MiMo AI models (backup — currently routed via Gitee AI, see @giteeai_models)
   @mimo_models ["mimo-v2.5-pro", "mimo-v2.5"]

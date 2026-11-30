@@ -57,6 +57,9 @@ defmodule Exhub.Router.Config do
   # Provider base URLs (sourced from LLMModels)
   @provider_urls LLMModels.providers()
 
+  # Anthropic-compatible base for the MiniMax open platform.
+  @minimax_anthropic_target "https://api.minimax.cn/anthropic/v1"
+
   # Model lists (sourced from LLMModels)
   @giteeai_models LLMModels.giteeai_models()
   @minimax_models LLMModels.minimax_models()
@@ -79,6 +82,15 @@ defmodule Exhub.Router.Config do
     "deepseek-v4-flash" => "deepseek-v4-flash-0731",
     "deepseek-v4-pro" => "deepseek-v4-pro-0813",
     "deepseek-v4.1-flash" => "deepseek-v4.1-flash-1017"
+  }
+
+  # MiniMax upstream model ids are capitalised while ExHub's canonical names
+  # are lowercase, so the proxy rewrites them before forwarding. See
+  # `resolve_model_alias/1`.
+  @minimax_model_aliases %{
+    "minimax-m3.1-flash" => "MiniMax-M3.1-Flash",
+    "minimax-m3" => "MiniMax-M3",
+    "minimax-m2.7" => "MiniMax-M2.7"
   }
 
   # Default provider routing order (highest priority first). This order can be
@@ -426,16 +438,19 @@ defmodule Exhub.Router.Config do
 
   ## Examples
 
-      iex> Exhub.Router.Config.get_anthropic_target("minimax-m2.1")
-      "https://api.minimaxi.com/anthropic/v1"
+      iex> Exhub.Router.Config.get_anthropic_target("minimax-m3.1-flash")
+      "https://api.minimax.cn/anthropic/v1"
   """
   @spec get_anthropic_target(model() | nil) :: provider_url()
   def get_anthropic_target(nil), do: @default_upstream
 
   def get_anthropic_target(model) when is_binary(model) do
     case model do
-      m when m in ["minimax-m2.1", "minimax-m2-preview"] ->
-        "https://api.minimaxi.com/anthropic/v1"
+      # All MiniMax models — including the legacy lowercase ids still served
+      # by Gitee AI on the OpenAI-compatible route — share the MiniMax
+      # Anthropic-compatible endpoint.
+      m when m in @minimax_models or m in ["minimax-m2.1", "minimax-m2-preview"] ->
+        @minimax_anthropic_target
 
       _ ->
         @default_upstream
@@ -498,10 +513,15 @@ defmodule Exhub.Router.Config do
 
       iex> Exhub.Router.Config.resolve_model_alias("deepseek-v3")
       "deepseek-v3"
+
+      iex> Exhub.Router.Config.resolve_model_alias("minimax-m3.1-flash")
+      "MiniMax-M3.1-Flash"
   """
   @spec resolve_model_alias(model()) :: model()
   def resolve_model_alias(model) when is_binary(model) do
-    Map.get(@giteeai_model_aliases, model, model)
+    Map.get(@giteeai_model_aliases, model) ||
+      Map.get(@minimax_model_aliases, model) ||
+      model
   end
 
   @doc """

@@ -35,6 +35,24 @@ defmodule Exhub.LLMModelsTest do
     end
   end
 
+  describe "minimax_models/0" do
+    test "lists the M3 family under the direct MiniMax provider" do
+      assert "minimax-m3.1-flash" in LLMModels.minimax_models()
+      assert "minimax-m3" in LLMModels.minimax_models()
+      assert LLMModels.model_provider("minimax-m3.1-flash") == :minimaxi
+      assert LLMModels.model_provider("minimax-m3") == :minimaxi
+    end
+
+    test "points the provider at the MiniMax open platform" do
+      assert LLMModels.provider_url(:minimaxi) == "https://api.minimax.cn/v1"
+      assert LLMModels.get_model_target("minimax-m3") == "https://api.minimax.cn/v1"
+    end
+
+    test "keeps capitalised ids on the Gitee AI route" do
+      assert LLMModels.model_provider("MiniMax-M3.1-Flash") == :giteeai
+    end
+  end
+
   describe "build_llms_config/1" do
     test "exposes qwen3.8-flash under the GiteeAI endpoint" do
       config = LLMModels.build_llms_config(%{giteeai_api_key: "test"})
