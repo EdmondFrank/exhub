@@ -71,14 +71,30 @@ chase it; format only the files you changed.
 
 ## Operating the running prod release (zero-downtime deploy)
 
-A **prod release is usually already running** on port 9069 (started by Emacs
-via `exhub-start-elixir`; binary at `_build/prod/rel/exhub/bin/exhub`). Its
-stdout/stderr is captured in the Emacs `*exhub*` buffer.
+A **prod release is usually already running** on port 9069 (binary at
+`_build/prod/rel/exhub/bin/exhub`). It is started **detached** by Emacs's
+process manager (`my-exhub-process.el` in `~/.emacs.d/lisp/local/`) with
+`bin/exhub daemon` — the release's own `--pipe-to`/run_erl detach — so the VM
+is reparented to launchd and **outlives the editor that started it**. Emacs
+owns only the client half (the `/exhub` WebSocket): a new Emacs reuses whatever
+answers on 9069, and `C-x C-c` leaves the VM running.
+
+- Log: `_build/prod/rel/exhub/tmp/log/erlang.log.N` (newest file wins; run_erl
+  rotates it, `tmp/log/run_erl.log` records launches). There is no `*exhub*`
+  buffer any more — that was the child process's stdout before the switch.
+- Backend control from Emacs: `M-x my/exhub-status`, `my/exhub-restart`,
+  `my/exhub-stop`, `my/exhub-open-log` (they confirm before dropping traffic).
+  Shell equivalents: `bin/exhub pid` and `bin/exhub stop`; never a raw `kill`
+  of the beam process.
+- `bin/exhub start` still works for a throwaway foreground instance, but it
+  cannot coexist with the daemon (same node name and port).
 
 > **⚠️ Never restart or stop the running VM** — no `exhub_restart` tool calls,
-> no `bin/exhub stop`, no killing the beam process. All local AI tooling LLM
-> API traffic is forwarded through ExHub's upstream proxy (`proxy_plug.ex`);
-> a restart cuts off in-flight model requests, including your own session's.
+> no `bin/exhub stop`, no killing the beam process, unless the user explicitly
+> asks for it (`my/exhub-restart` is the deliberate, confirmed exception).
+> All local AI tooling LLM API traffic is forwarded through ExHub's upstream
+> proxy (`proxy_plug.ex`); a restart cuts off in-flight model requests,
+> including your own session's.
 
 ### Build a new prod release
 
@@ -189,19 +205,21 @@ Caveats:
 | `exhub_get_status` / `exhub_get_version` | ✅ read-only | VM stats / versions |
 | `exhub_restart` (soft/hard) | ⛔ do not use | Restarts the VM; kills proxied LLM traffic |
 
-### Observing service logs via Emacs
+### Observing service logs
 
-The `*exhub*` buffer holds the backend process output (the service log,
-including ANSI escapes). Through the MCP hub upstream `emacs`:
+The backend runs detached, so its output is a file, not a buffer. The newest
+channel is the most recently modified `erlang.log.*`:
 
-```json
-// emacs_read_buffer — reverse: true counts lines from the END of the buffer,
-// so this returns the latest 50 log lines directly (no top-of-buffer scan).
-{"buffer_name": "*exhub*", "reverse": true, "end_line": 50}
+```sh
+LOG=$(ls -t _build/prod/rel/exhub/tmp/log/erlang.log.* | head -1)
+tail -n 50 "$LOG"
 ```
 
-Related buffers: `*exhub-reload*` and `*exhub-release*` (build output),
-`*Messages*`. Use `emacs_list_buffers` to discover them.
+`M-x my/exhub-open-log` opens it with `auto-revert-tail-mode`. The file rotates
+(`erlang.log.1`, `.2`, …) and carries ANSI escapes; `run_erl.log` beside it
+records each launch. Emacs buffers still worth reading: `*exhub-reload*` and
+`*exhub-release*` (build output), `*Messages*`, and ` *exhub-daemon*` (the
+short-lived launcher's stdout). Use `emacs_list_buffers` to discover them.
 
 ### Known issue: the Exile error path logs the child's whole environment
 
@@ -210,10 +228,10 @@ When an Exile-managed process is killed you get
 `[exile] failed to send signal: No such process`. That `:error` log line inspects
 `%Exile.Process.State{}`, whose `env:` field carries the child's **full
 environment** — `SECRET_VAULT_PASSWORD`, `COTP_PASS` and the provider API keys —
-into the `*exhub*` buffer. So:
+into the backend log (`tmp/log/erlang.log.N`). So:
 
-- treat `*exhub*` (and anything derived from it) as **sensitive** when sharing
-  logs; and
+- treat that log (and anything derived from it) as **sensitive** when sharing
+  it; and
 - prefer the `desktop__start_process` tool over a shell `&`/`nohup` background
   job — backgrounding a command inside `execute_command` is a reliable way to
   trigger that kill path (`start_process` returns immediately and leaves nothing

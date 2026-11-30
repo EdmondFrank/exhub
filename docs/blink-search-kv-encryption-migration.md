@@ -80,7 +80,7 @@ downtime.
 4. Once the marker exists, later opens cost exactly one small indexed `SELECT`
    and nothing per keystroke. Already-encrypted rows are never re-encrypted.
 
-Expected log line (in the `*exhub*` buffer):
+Expected log line (in the backend log, `_build/prod/rel/exhub/tmp/log/erlang.log.N`):
 
 ```
 [Blink-Search] Encrypted 42 legacy key-value row(s) in blink_search_kv
@@ -141,8 +141,8 @@ _build/prod/rel/exhub/bin/exhub rpc \
   'length(Exhub.BlinkSearch.Backends.KeyValueStore.search_match("", %{}))'
 ```
 
-Then check the `*exhub*` buffer for the `Encrypted N legacy key-value row(s)`
-line.
+Then check the backend log (`tmp/log/erlang.log.N`) for the
+`Encrypted N legacy key-value row(s)` line.
 
 ### 5. Verify (no secret values are read)
 

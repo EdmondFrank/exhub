@@ -228,8 +228,13 @@ Exhub is an Elixir-powered enhancement plugin for Emacs, based on WebSocket comm
 
 5. **Run the Server**:
    ```bash
+   # detached: survives the shell and the editor that started it
+   _build/prod/rel/exhub/bin/exhub daemon    # log: tmp/log/erlang.log.N
+   # or foreground, for a throwaway instance (cannot coexist with the daemon)
    _build/prod/rel/exhub/bin/exhub start
    ```
+
+   Stop either one with `_build/prod/rel/exhub/bin/exhub stop`.
 
 ### Emacs Setup
 
@@ -238,11 +243,17 @@ Exhub is an Elixir-powered enhancement plugin for Emacs, based on WebSocket comm
    ```elisp
    (add-to-list 'load-path (expand-file-name "site-lisp/exhub" user-emacs-directory))
    (require 'exhub)
-   (exhub-start-elixir)
-   (exhub-start)
+   (exhub-start)          ; client only: connect the /exhub WebSocket
    (require 'exhub-keys)
-   (exhub-keys-mode 1)   ; C-c e = the ExHub command tree
+   (exhub-keys-mode 1)    ; C-c e = the ExHub command tree
    ```
+
+   `(exhub-start)` only connects; a backend must already be listening (start it
+   as above).  To have Emacs manage it, `~/.emacs.d/lisp/local/my-exhub-process.el`
+   adds `my/exhub-ensure-running` — reuse whatever answers on 9069, otherwise
+   launch `bin/exhub daemon` — plus `my/exhub-restart`, `my/exhub-stop` and
+   `my/exhub-open-log`.  The older `(exhub-start-elixir)` still exists, but it
+   runs the release as Emacs's child, so quitting Emacs kills it.
 
 ## Keybindings
 
