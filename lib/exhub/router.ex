@@ -19,7 +19,6 @@ defmodule Exhub.Router do
   - `GET|POST /openai/v1/*path` - Proxies to OpenAI-compatible endpoints with model routing
   - `POST /openai/v1/audio/transcriptions` - OpenAI-compatible transcription (MoArk HTTP + WebSocket-only ASR models, e.g. `TeleASR-MultiDialect`)
   - `POST /anthropic/v1/*path` - Proxies to Anthropic API with model routing
-  - `GET|POST /burncloud/v1/*path` - Proxies to BurnCloud API with Bearer token auth
   - `GET|POST /bailiancloud/v1/*path` - Proxies to BailianCloud (Aliyun MaaS) API with Bearer token auth
 
   ### API Endpoints
@@ -304,50 +303,6 @@ defmodule Exhub.Router do
   end
 
   # ============================================================================
-  # BurnCloud Proxy Routes
-  # ============================================================================
-
-  get "/burncloud/v1/*path" do
-    token = Application.get_env(:exhub, :burncloud_api_key, "")
-
-    options = [
-      custom_headers: [{"Authorization", "Bearer #{token}"}],
-      client_options: [
-        timeout: RouterConfig.get_timeout(),
-        recv_timeout: RouterConfig.get_timeout()
-      ]
-    ]
-
-    Logger.info("[BurnCloud Proxy] Forwarding request - #{inspect(path)}")
-    start = System.monotonic_time(:millisecond)
-    conn = ProxyPlug.forward_upstream(conn, RouterConfig.get_burncloud_target(), options)
-    duration = System.monotonic_time(:millisecond) - start
-    Logger.info("[BurnCloud Proxy] Forwarded in #{duration}ms")
-    PerformanceTracker.record_llm_proxy("burncloud", duration, provider: "burncloud")
-    conn
-  end
-
-  post "/burncloud/v1/*path" do
-    token = Application.get_env(:exhub, :burncloud_api_key, "")
-
-    options = [
-      custom_headers: [{"Authorization", "Bearer #{token}"}],
-      client_options: [
-        timeout: RouterConfig.get_timeout(),
-        recv_timeout: RouterConfig.get_timeout()
-      ]
-    ]
-
-    Logger.info("[BurnCloud Proxy] Forwarding request - #{inspect(path)}")
-    start = System.monotonic_time(:millisecond)
-    conn = ProxyPlug.forward_upstream(conn, RouterConfig.get_burncloud_target(), options)
-    duration = System.monotonic_time(:millisecond) - start
-    Logger.info("[BurnCloud Proxy] Forwarded in #{duration}ms")
-    PerformanceTracker.record_llm_proxy("burncloud", duration, provider: "burncloud")
-    conn
-  end
-
-  # ============================================================================
   # BailianCloud Proxy Routes
   # ============================================================================
 
@@ -388,52 +343,6 @@ defmodule Exhub.Router do
     duration = System.monotonic_time(:millisecond) - start
     Logger.info("[BailianCloud Proxy] Forwarded in #{duration}ms")
     PerformanceTracker.record_llm_proxy("bailiancloud", duration, provider: "bailiancloud")
-    conn
-  end
-
-  # ============================================================================
-  # Baidu Anthropic Proxy Routes (Anthropic-compatible)
-  # ============================================================================
-
-  get "/baidu-anthropic/v1/*path" do
-    token = Application.get_env(:exhub, :baidu_anthropic_api_key, "")
-
-    options = [
-      custom_headers: [{"x-api-key", token}, {"anthropic-version", "2023-06-01"}],
-      client_options: [
-        timeout: RouterConfig.get_timeout(),
-        recv_timeout: RouterConfig.get_timeout(),
-        proxy: RouterConfig.get_proxy()
-      ]
-    ]
-
-    Logger.info("[Baidu Anthropic Proxy] Forwarding request - #{inspect(path)}")
-    start = System.monotonic_time(:millisecond)
-    conn = ProxyPlug.forward_upstream(conn, RouterConfig.get_baidu_anthropic_target(), options)
-    duration = System.monotonic_time(:millisecond) - start
-    Logger.info("[Baidu Anthropic Proxy] Forwarded in #{duration}ms")
-    PerformanceTracker.record_llm_proxy("baidu-anthropic", duration, provider: "baidu-anthropic")
-    conn
-  end
-
-  post "/baidu-anthropic/v1/*path" do
-    token = Application.get_env(:exhub, :baidu_anthropic_api_key, "")
-
-    options = [
-      custom_headers: [{"x-api-key", token}, {"anthropic-version", "2023-06-01"}],
-      client_options: [
-        timeout: RouterConfig.get_timeout(),
-        recv_timeout: RouterConfig.get_timeout(),
-        proxy: RouterConfig.get_proxy()
-      ]
-    ]
-
-    Logger.info("[Baidu Anthropic Proxy] Forwarding request - #{inspect(path)}")
-    start = System.monotonic_time(:millisecond)
-    conn = ProxyPlug.forward_upstream(conn, RouterConfig.get_baidu_anthropic_target(), options)
-    duration = System.monotonic_time(:millisecond) - start
-    Logger.info("[Baidu Anthropic Proxy] Forwarded in #{duration}ms")
-    PerformanceTracker.record_llm_proxy("baidu-anthropic", duration, provider: "baidu-anthropic")
     conn
   end
 

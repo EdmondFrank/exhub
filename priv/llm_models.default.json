@@ -8,7 +8,6 @@
     "local": "http://localhost:8765/v1",
     "kiro": "http://localhost:8000/v1",
     "nvidia": "https://integrate.api.nvidia.com/v1",
-    "baidu_anthropic": "http://211.23.3.236:27545/v1",
     "runinfra": "https://api.runinfra.ai/v1",
     "orcarouter": "https://api.orcarouter.ai/v1",
     "bai": "https://api.b.ai/v1"

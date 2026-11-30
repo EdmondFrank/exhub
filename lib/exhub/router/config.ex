@@ -105,7 +105,6 @@ defmodule Exhub.Router.Config do
     :minimaxi,
     :mimo,
     :openrouter,
-    :burncloud,
     :kiro,
     :nvidia,
     :runinfra,
@@ -135,7 +134,6 @@ defmodule Exhub.Router.Config do
       :minimaxi -> @provider_urls.minimaxi
       :mimo -> @provider_urls.mimo
       :openrouter -> @provider_urls.openrouter
-      :burncloud -> get_burncloud_target()
       :kiro -> @provider_urls.kiro
       :nvidia -> @provider_urls.nvidia
       :runinfra -> @provider_urls.runinfra
@@ -169,7 +167,6 @@ defmodule Exhub.Router.Config do
       :minimaxi -> Application.get_env(:exhub, :minimax_api_key, "")
       :mimo -> Application.get_env(:exhub, :mimo_api_key, "")
       :openrouter -> Application.get_env(:exhub, :openrouter_api_key, "")
-      :burncloud -> Application.get_env(:exhub, :burncloud_gemini_api_key, "")
       :kiro -> Application.get_env(:exhub, :kiro_api_key, "")
       :nvidia -> Application.get_env(:exhub, :nvidia_api_key, "")
       :runinfra -> Application.get_env(:exhub, :runinfra_api_key, "")
@@ -424,9 +421,6 @@ defmodule Exhub.Router.Config do
   defp provider_matches?(:mimo, model), do: model in @mimo_models
   defp provider_matches?(:openrouter, model), do: model in @openrouter_models
 
-  defp provider_matches?(:burncloud, model),
-    do: model in ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.5-flash"]
-
   defp provider_matches?(:kiro, model), do: model in @kiro_models
   defp provider_matches?(:nvidia, model), do: model in @nvidia_models
   defp provider_matches?(:runinfra, model), do: model in @runinfra_models
@@ -458,14 +452,6 @@ defmodule Exhub.Router.Config do
   end
 
   @doc """
-  Returns the target URL for BurnCloud API requests.
-  """
-  @spec get_burncloud_target() :: provider_url()
-  def get_burncloud_target do
-    Application.get_env(:exhub, :burncloud_endpoint, "https://csp.burncloud.com/v1")
-  end
-
-  @doc """
   Returns the target URL for BailianCloud (Aliyun MaaS) API requests.
   """
   @spec get_bailiancloud_target() :: provider_url()
@@ -475,14 +461,6 @@ defmodule Exhub.Router.Config do
       :bailiancloud_endpoint,
       "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
     )
-  end
-
-  @doc """
-  Returns the target URL for Baidu Anthropic (Anthropic-compatible) API requests.
-  """
-  @spec get_baidu_anthropic_target() :: provider_url()
-  def get_baidu_anthropic_target do
-    Application.get_env(:exhub, :baidu_anthropic_endpoint, "http://211.23.3.236:27545/v1")
   end
 
   @doc """
@@ -631,13 +609,6 @@ defmodule Exhub.Router.Config do
     )
 
     Application.put_env(:exhub, :openai_api_key, fetch_secret.("openai_api_key"))
-    Application.put_env(:exhub, :burncloud_api_key, fetch_secret.("burncloud_api_key"))
-
-    Application.put_env(
-      :exhub,
-      :burncloud_gemini_api_key,
-      fetch_secret.("burncloud_gemini_api_key")
-    )
 
     Application.put_env(:exhub, :bailiancloud_api_key, fetch_secret.("bailiancloud_api_key"))
     Application.put_env(:exhub, :minimax_api_key, fetch_secret.("minimax_api_key"))
@@ -650,12 +621,6 @@ defmodule Exhub.Router.Config do
     Application.put_env(:exhub, :orcarouter_api_key, fetch_secret.("orcarouter_api_key"))
     Application.put_env(:exhub, :bai_api_key, fetch_secret.("bai_api_key"))
     Application.put_env(:exhub, :amd_api_key, fetch_secret.("amd_api_key"))
-
-    Application.put_env(
-      :exhub,
-      :baidu_anthropic_api_key,
-      fetch_secret.("baidu_anthropic_api_key")
-    )
   end
 
   defp transform_kimi_reasoning_body(body) do

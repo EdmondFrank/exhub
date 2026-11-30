@@ -370,7 +370,6 @@ defmodule Exhub.ProxyPlug do
       String.contains?(path, "google") -> "google"
       String.contains?(path, "cohere") -> "cohere"
       String.contains?(path, "samba") -> "samba"
-      String.contains?(path, "baidu-anthropic") -> "anthropic"
       true -> "unknown"
     end
   end

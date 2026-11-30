@@ -122,12 +122,6 @@ This will open your `$EDITOR` to input the secret value.
 Create the following secrets for full functionality:
 
 ```bash
-# BurnCloud API (default OpenAI-compatible provider)
-mix scr.insert dev burncloud_api_key "your-burncloud-api-key"
-
-# BurnCloud Gemini API (dedicated key for Gemini models)
-mix scr.insert dev burncloud_gemini_api_key "your-burncloud-gemini-api-key"
-
 # BailianCloud API (Aliyun MaaS, OpenAI-compatible)
 mix scr.insert dev bailiancloud_api_key "your-bailiancloud-api-key"
 

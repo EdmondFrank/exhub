@@ -10,7 +10,40 @@ defmodule Exhub.Application do
     load_secrets()
     Exhub.HTTP.Pools.setup()
 
-    children = [
+    # See https://hexdocs.pm/elixir/Supervisor.html
+    # for other strategies and supported options
+    opts = [strategy: :one_for_one, name: Exhub.Supervisor]
+    Supervisor.start_link(children(), opts)
+  end
+
+  # A guest application embedding ExHub (e.g. the AiderDesk Lite port) must not
+  # bind :9069, start the brain/kuri/emacs MCP servers or touch the developer's
+  # Toonflow state. `EXHUB_EMBEDDED=1` — or `config :exhub, :embedded, true`,
+  # which a host app can set without any environment plumbing — shrinks the tree
+  # to the libraries such a host actually links against.
+  defp embedded? do
+    Application.get_env(:exhub, :embedded, System.get_env("EXHUB_EMBEDDED") in ["1", "true"])
+  end
+
+  defp children, do: if(embedded?(), do: embedded_children(), else: full_children())
+
+  # Deliberately minimal: nothing here touches the network or the user's
+  # `~/.config/exhub` state. A guest that needs MCP clients links `anubis_mcp`
+  # directly (the AiderDesk Lite port spawns its own `Anubis.Client`s from
+  # `Exhub.MCP.Hub.ServerConfig`, so `ClientManager` must stay unstarted — it
+  # would own `mcp_servers.json`), the LLM proxy joins in P3, and
+  # `TokenUsageStore` never does — a host app keeps its own usage database, and
+  # a second writer on `token_usage.ndjson` would corrupt the desktop app's.
+  defp embedded_children do
+    [
+      {Registry, keys: :unique, name: Exhub.Registry},
+      {Finch, name: Anubis.Finch, pools: %{default: [size: 100]}},
+      {Exhub.Llm.LlmConfigServer, name: Exhub.Llm.LlmConfigServer}
+    ]
+  end
+
+  defp full_children do
+    [
       {Registry, keys: :unique, name: Exhub.Registry},
       # Toonflow progress fan-out — duplicate keys so many browser sockets may
       # subscribe to the same project. See Exhub.Toonflow.Progress.
@@ -226,16 +259,17 @@ defmodule Exhub.Application do
       {Exhub.BlinkSearch.Server, []},
       # LspBridge — Elixir port of lsp-bridge (language-server manager)
       Exhub.LspBridge.Application,
+      # MCP LSP Server — workspace-agnostic diagnostics/navigation over the
+      # LspBridge sessions (shared with Emacs)
+      {Exhub.MCP.LspServer,
+       transport: :streamable_http,
+       request_timeout: 600_000,
+       session_idle_timeout: 86_400_000 * 365},
       # Exhub FIM — async code-completion coordinator for Emacs exhub-fim
       # (also lazily started; supervised child covers future boots)
       {Exhub.Fim.Server, []},
       cowboy_spec()
     ]
-
-    # See https://hexdocs.pm/elixir/Supervisor.html
-    # for other strategies and supported options
-    opts = [strategy: :one_for_one, name: Exhub.Supervisor]
-    Supervisor.start_link(children, opts)
   end
 
   defp load_secrets do

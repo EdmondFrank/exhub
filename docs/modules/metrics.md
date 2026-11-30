@@ -235,9 +235,7 @@ All LLM proxy routes record `:llm_proxy` metrics after forwarding the upstream r
 | `/openai/v1/*path` (GET)    | `openai`          | `openai`                         |
 | `/openai/v1/*path` (POST)   | `openai`          | from request body or `openai`    |
 | `/anthropic/v1/*path`       | `anthropic`       | from request body or `anthropic` |
-| `/burncloud/v1/*path`       | `burncloud`       | `burncloud`                      |
 | `/bailiancloud/v1/*path`    | `bailiancloud`    | `bailiancloud`                   |
-| `/baidu-anthropic/v1/*path` | `baidu-anthropic` | `baidu-anthropic`                |
 | `/google/v1/*path`          | `google`          | `google`                         |
 | `/cohere/v1/*path`          | `cohere`          | `cohere`                         |
 | `/samba/v1/*path`           | `samba`           | `samba`                          |
