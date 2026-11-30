@@ -40,8 +40,30 @@ defmodule Exhub.KuriDaemon do
   | `:kuri_enabled`     | `true`                          | Enable/disable the daemon          |
   | `:kuri_port`        | `18080`                         | HTTP listen port                   |
   | `:kuri_host`        | `"127.0.0.1"`                   | Bind address                       |
-  | `:kuri_headless`    | `true`                          | Run Chrome headless                |
+  | `:kuri_headless`    | `true`                          | Run Chrome headless (launch mode)   |
   | `:kuri_binary`      | `nil` (auto-detect)             | Explicit path to `kuri` binary     |
+  | `:kuri_cdp_url`     | `nil`                           | CDP endpoint to attach to          |
+  | `:kuri_launch_chrome` | `false`                       | Let kuri launch its own Chrome     |
+
+  ## Attach mode (default)
+
+  ExHub must never start a Chrome on the user's behalf. Chrome registers one
+  `Google Chrome` app instance per bundle id, and a kuri-launched Chrome that
+  wins that registration swallows every later `open -a "Google Chrome" <url>`
+  into an invisible process — the user sees no window at all.
+
+  So by default kuri runs in **attach mode**: `CDP_URL` points at a browser
+  that is already running (defaults to `http://127.0.0.1:9222`) and kuri never
+  spawns one. When nothing is listening there, the daemon reports `:degraded`
+  and retries — it does not launch a browser, and orphan reaping is skipped so
+  it can never kill a Chrome the user started.
+
+  Chrome 136+ refuses `--remote-debugging-port` on the default profile
+  ("DevTools remote debugging requires a non-default data directory"), so the
+  attach target needs its own `--user-data-dir`; see `bin/chrome-cdp`.
+
+  Set `:exhub, :kuri_launch_chrome = true` to restore the old managed-Chrome
+  behaviour.
 
   ## Binary resolution order
 
@@ -65,6 +87,7 @@ defmodule Exhub.KuriDaemon do
 
   @default_port 18080
   @default_host "127.0.0.1"
+  @default_cdp_url "http://127.0.0.1:9222"
   @health_check_interval_ms 30_000
   @base_restart_delay_ms 5_000
   @max_restart_delay_ms 60_000
@@ -122,10 +145,23 @@ defmodule Exhub.KuriDaemon do
     headless = Application.get_env(:exhub, :kuri_headless, true)
     enabled = Application.get_env(:exhub, :kuri_enabled, true)
 
+    cdp_url =
+      resolve_cdp_url(
+        Application.get_env(:exhub, :kuri_cdp_url),
+        Application.get_env(:exhub, :kuri_launch_chrome, false)
+      )
+
+    if is_binary(cdp_url) do
+      Logger.info(
+        "[KuriDaemon] Attach mode — driving Chrome at #{cdp_url} (no browser will be launched)"
+      )
+    end
+
     state = %{
       port: port,
       host: host,
       headless: headless,
+      cdp_url: cdp_url,
       status: :stopped,
       binary: nil,
       daemon_ref: nil,
@@ -264,8 +300,14 @@ defmodule Exhub.KuriDaemon do
       Logger.info("[KuriDaemon] Health status changed: #{state.status} → #{new_status}")
     end
 
-    # Auto-restart after too many consecutive failures
-    if new_failures >= @max_consecutive_failures and state.daemon_pid do
+    # Auto-restart after too many consecutive failures. In attach mode a missing
+    # browser is the user's business, not a wedged kuri, so only restart kuri
+    # when its own HTTP surface is gone (:unhealthy).
+    restart? =
+      new_failures >= @max_consecutive_failures and state.daemon_pid != nil and
+        (new_status == :unhealthy or not attach_mode?(state))
+
+    if restart? do
       Logger.warning("[KuriDaemon] #{new_failures} consecutive failures — restarting kuri daemon")
 
       kill_daemon(state)
@@ -292,16 +334,41 @@ defmodule Exhub.KuriDaemon do
   end
 
   defp start_new_daemon(state) do
-    if is_binary(state.binary) and File.exists?(state.binary) do
-      reap_orphaned_profile_chrome(state)
-      do_start_new_daemon(state)
-    else
-      Logger.warning(
-        "[KuriDaemon] kuri binary #{inspect(state.binary)} is not available — " <>
-          "skipping start and retrying later."
-      )
+    cond do
+      not (is_binary(state.binary) and File.exists?(state.binary)) ->
+        Logger.warning(
+          "[KuriDaemon] kuri binary #{inspect(state.binary)} is not available — " <>
+            "skipping start and retrying later."
+        )
 
-      schedule_restart(state)
+        schedule_restart(state)
+
+      attach_mode?(state) and not cdp_reachable?(Map.get(state, :cdp_url)) ->
+        # Nothing to attach to, and we refuse to launch a browser ourselves.
+        Logger.warning(
+          "[KuriDaemon] No Chrome CDP endpoint at #{inspect(Map.get(state, :cdp_url))} — " <>
+            "not starting kuri and not launching a browser. Start one with bin/chrome-cdp " <>
+            "(or set :exhub, :kuri_launch_chrome = true)."
+        )
+
+        timer = Process.send_after(self(), :start_daemon, @health_check_interval_ms)
+
+        {:noreply,
+         %{
+           state
+           | status: :degraded,
+             daemon_ref: nil,
+             daemon_pid: nil,
+             os_pid: nil,
+             health_timer: nil,
+             restart_timer: timer
+         }}
+
+      true ->
+        # Only a kuri-launched Chrome belongs to us; never reap a browser the
+        # user started in attach mode.
+        unless attach_mode?(state), do: reap_orphaned_profile_chrome(state)
+        do_start_new_daemon(state)
     end
   end
 
@@ -385,18 +452,61 @@ defmodule Exhub.KuriDaemon do
     end)
   end
 
-  defp build_env(state) do
-    base = [
-      {"HOST", state.host},
-      {"PORT", Integer.to_string(state.port)},
-      {"HEADLESS", to_string(state.headless)},
-      # kuri telemetry is opt-out upstream (since 0.5.1); don't phone home.
-      {"KURI_NO_TELEMETRY", "1"}
-    ]
+  @doc false
+  def build_env(state) do
+    base =
+      [
+        {"HOST", state.host},
+        {"PORT", Integer.to_string(state.port)},
+        # kuri telemetry is opt-out upstream (since 0.5.1); don't phone home.
+        {"KURI_NO_TELEMETRY", "1"}
+      ] ++ chrome_env(state)
 
     # Filter out nil/empty values from env
-    Enum.reject(base, fn {_k, v} -> v == "nil" or v == "" end)
+    Enum.reject(base, fn {_k, v} -> is_nil(v) or v in ["nil", ""] end)
   end
+
+  # Attach mode (default): kuri drives an already-running Chrome and must never
+  # spawn one. `KuriDaemon` launches no browser at all unless explicitly asked.
+  # `Map.get/2` keeps this safe across a hot-reload of a GenServer whose state
+  # map predates the `:cdp_url` key.
+  defp chrome_env(state) do
+    case Map.get(state, :cdp_url) do
+      cdp_url when is_binary(cdp_url) and cdp_url != "" ->
+        [{"CDP_URL", cdp_url}]
+
+      # Launch mode (opt-in via :exhub, :kuri_launch_chrome = true).
+      _ ->
+        [{"HEADLESS", to_string(Map.get(state, :headless, true))}]
+    end
+  end
+
+  # Resolve the effective CDP target:
+  #   * explicit :kuri_cdp_url wins (attach)
+  #   * :kuri_launch_chrome = true → nil (kuri launches its own Chrome)
+  #   * otherwise attach to the local default endpoint, never launch
+  @doc false
+  def resolve_cdp_url(cdp_url, _launch_chrome) when is_binary(cdp_url) and cdp_url != "",
+    do: cdp_url
+
+  def resolve_cdp_url(_cdp_url, true), do: nil
+  def resolve_cdp_url(_cdp_url, _launch_chrome), do: @default_cdp_url
+
+  defp attach_mode?(state) do
+    cdp_url = Map.get(state, :cdp_url)
+    is_binary(cdp_url) and cdp_url != ""
+  end
+
+  defp cdp_reachable?(cdp_url) when is_binary(cdp_url) do
+    url = String.trim_trailing(cdp_url, "/") <> "/json/version"
+
+    case :httpc.request(:get, {to_charlist(url), []}, [timeout: 1_000], body_format: :binary) do
+      {:ok, {{_, 200, _}, _headers, _body}} -> true
+      _ -> false
+    end
+  end
+
+  defp cdp_reachable?(_cdp_url), do: false
 
   defp run_kuri(binary, env) do
     Logger.info("[KuriDaemon] Executing: #{binary}")

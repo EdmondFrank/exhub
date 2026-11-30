@@ -71,4 +71,52 @@ defmodule Exhub.KuriDaemonTest do
       assert KuriDaemon.parse_orphaned_profile_chrome_pids("", @profile) == []
     end
   end
+
+  describe "resolve_cdp_url/2 (attach by default, never launch)" do
+    test "defaults to the local CDP endpoint so no browser is launched" do
+      assert KuriDaemon.resolve_cdp_url(nil, false) == "http://127.0.0.1:9222"
+      assert KuriDaemon.resolve_cdp_url("", false) == "http://127.0.0.1:9222"
+    end
+
+    test "launch mode (opt-in) leaves CDP_URL unset" do
+      assert KuriDaemon.resolve_cdp_url(nil, true) == nil
+    end
+
+    test "an explicit target always wins, even in launch mode" do
+      assert KuriDaemon.resolve_cdp_url("http://127.0.0.1:9333", false) ==
+               "http://127.0.0.1:9333"
+
+      assert KuriDaemon.resolve_cdp_url("http://127.0.0.1:9333", true) ==
+               "http://127.0.0.1:9333"
+    end
+  end
+
+  describe "build_env/1" do
+    test "attach mode passes CDP_URL and never HEADLESS" do
+      env =
+        KuriDaemon.build_env(%{
+          host: "127.0.0.1",
+          port: 18080,
+          headless: true,
+          cdp_url: "http://127.0.0.1:9222"
+        })
+
+      assert {"CDP_URL", "http://127.0.0.1:9222"} in env
+      refute List.keymember?(env, "HEADLESS", 0)
+      assert {"KURI_NO_TELEMETRY", "1"} in env
+    end
+
+    test "launch mode passes HEADLESS and never CDP_URL" do
+      env =
+        KuriDaemon.build_env(%{
+          host: "127.0.0.1",
+          port: 18080,
+          headless: false,
+          cdp_url: nil
+        })
+
+      assert {"HEADLESS", "false"} in env
+      refute List.keymember?(env, "CDP_URL", 0)
+    end
+  end
 end

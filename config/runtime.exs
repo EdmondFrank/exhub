@@ -1,5 +1,16 @@
 import Config
 
+# Browser backend (kuri) — attach, don't launch.
+# ExHub must not start a Chrome on the user's behalf: a kuri-launched Chrome
+# steals the `Google Chrome` bundle registration and every later
+# `open -a "Google Chrome" <url>` lands in a windowless process.
+# Chrome 136+ refuses --remote-debugging-port on the default profile, so the
+# attach target needs its own --user-data-dir (see bin/chrome-cdp).
+# Set KURI_LAUNCH_CHROME=true to restore the old managed-Chrome behaviour.
+config :exhub,
+  kuri_cdp_url: System.get_env("KURI_CDP_URL"),
+  kuri_launch_chrome: System.get_env("KURI_LAUNCH_CHROME", "false") == "true"
+
 # Only load secrets at runtime if SecretVault is configured and secrets exist.
 # This allows `mix scr.create` and `mix scr.insert` to run before any secrets
 # have been created, falling back to compile-time defaults from config.exs.

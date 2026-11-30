@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Start a Chrome that ExHub/kuri can drive over CDP (attach mode).
+#
+# Why a dedicated --user-data-dir: Chrome 136+ refuses --remote-debugging-port
+# on the default profile ("DevTools remote debugging requires a non-default
+# data directory"). Chrome's own default-profile instance therefore can never
+# be the attach target.
+#
+# Usage:
+#   bin/chrome-cdp            # port 9222, profile ~/.kuri/chrome-profile
+#   bin/chrome-cdp 9333       # custom port
+#   HEADLESS=1 bin/chrome-cdp # no window
+#
+# Then ExHub's KuriDaemon attaches to http://127.0.0.1:<port> automatically
+# (KURI_CDP_URL overrides the default http://127.0.0.1:9222).
+set -euo pipefail
+
+PORT="${1:-9222}"
+PROFILE="${CHROME_CDP_PROFILE:-$HOME/.kuri/chrome-profile}"
+CHROME="${CHROME_BIN:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+
+if curl -sf -m 1 "http://127.0.0.1:${PORT}/json/version" >/dev/null 2>&1; then
+  echo "CDP already listening on 127.0.0.1:${PORT}"
+  exit 0
+fi
+
+args=(
+  --user-data-dir="$PROFILE"
+  --remote-debugging-port="$PORT"
+  --no-first-run
+  --no-default-browser-check
+  --disable-blink-features=AutomationControlled
+  --window-size=1920,1080
+)
+
+if [[ "${HEADLESS:-0}" == "1" ]]; then
+  args+=(--headless=new --disable-gpu)
+fi
+
+echo "Chrome for CDP: port ${PORT}, profile ${PROFILE}"
+exec "$CHROME" "${args[@]}"
