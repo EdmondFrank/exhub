@@ -50,6 +50,54 @@ defmodule Exhub.MCP.Desktop.Helpers do
   end
 
   @doc """
+  Builds a plain-text tool body: `key: value` header lines, a blank line, then
+  `payload` verbatim.
+
+  Stream output — shell stdout/stderr, a process transcript — is read by a
+  model, not parsed, so quoting it buys nothing: TOON/JSON escape every newline
+  as `\\n` and every quote as `\\"`, which costs tokens and hides the line
+  structure the caller wants to read. The structure stays in the header, one
+  `key: value` per line; the payload passes through untouched apart from UTF-8
+  sanitization.
+
+  Header entries whose value is `nil` are dropped, so an absent field (e.g.
+  `exit_code` for a still-running process) simply does not appear.
+  """
+  @spec text_body([{String.t(), term()}], String.t()) :: String.t()
+  def text_body(header, payload) when is_list(header) and is_binary(payload) do
+    head =
+      header
+      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+      |> Enum.map_join("\n", fn {key, value} -> "#{key}: #{header_value(value)}" end)
+
+    [head, payload]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n\n")
+    |> Encoding.sanitize_utf8()
+  end
+
+  @doc """
+  Adds a plain-text body (see `text_body/2`) to a tool response.
+
+  Used for tools whose payload is mostly stream output; structured tools keep
+  `toon_response/2`.
+  """
+  @spec text_response(Response.t(), [{String.t(), term()}], String.t()) :: Response.t()
+  def text_response(%Response{} = resp, header, payload) do
+    Response.text(resp, text_body(header, payload))
+  end
+
+  # A nested value (the `proxy_env` note) would break a `key: value` line if it
+  # were expanded, so it stays on that one line as compact JSON.
+  defp header_value(value) when is_map(value) or is_list(value) do
+    Jason.encode!(Encoding.sanitize_utf8(value))
+  rescue
+    _ -> inspect(value)
+  end
+
+  defp header_value(value), do: to_string(value)
+
+  @doc """
   Resolves `~` and `~/...` paths to the user home directory.
 
   Passes through absolute paths unchanged. Returns `nil` for `nil`,

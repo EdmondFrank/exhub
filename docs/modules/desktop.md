@@ -528,15 +528,23 @@ This one tool replaces the former `execute_command` / `start_process` split.
 | `interactive` | boolean | no         | `false`     | Keep stdin open for `interact_with_process`                                 |
 | `pty`         | boolean | no         | `interactive` | Allocate a PTY (requires `interactive: true`)                             |
 
-**Return Value — finished inside the wait window**
+**Reply format**
+
+Replies are plain text: a `key: value` header, a blank line, then the command's
+output exactly as the child printed it — stdout first, then a `--- stderr ---`
+section when the child wrote to stderr. Nothing is quoted or escaped, so a
+newline costs one byte instead of the two that `\n` quoting charged, and the
+output reads like a terminal (see `Helpers.text_body/2`). Structured tools keep
+their TOON encoding.
+
+**Header — finished inside the wait window**
 
 | Field       | Type    | Description                                  |
 |-------------|---------|----------------------------------------------|
 | `exit_code` | integer | Exit status                                  |
-| `stdout`    | string  | Captured stdout; omitted when empty          |
-| `stderr`    | string  | Captured stderr; omitted when empty          |
 | `cwd`       | string  | The directory the command actually ran in    |
 
+`stdout`/`stderr` are the body; either is empty when the child wrote nothing.
 The process is removed from the store when its result is delivered inline, so it
 does not linger in `list_managed_processes`.
 
@@ -548,9 +556,10 @@ does not linger in `list_managed_processes`.
 | `pid`       | integer | The child's real OS pid                                                 |
 | `status`    | string  | `"running"`                                                             |
 | `waited_ms` | integer | The wait window that elapsed                                            |
-| `stdout`    | string  | Output captured so far, tail-capped at 8000 bytes                       |
-| `stderr`    | string  | Output captured so far, tail-capped at 8000 bytes                       |
 | `hint`      | string  | How to follow the process                                               |
+
+The body holds the output captured so far (tail-capped at 8000 bytes per
+stream).
 
 Non-interactive output is buffered in the process store (stdout and stderr
 merged), so `read_process_output` returns its continuation plus the transcript
@@ -570,7 +579,7 @@ dropped, and readers report `truncated`, `dropped_bytes` and `dropped_lines`, so
 - `"Missing required parameter: working_dir. ..."` — see the working-directory gate
 - `"pty: true requires interactive: true. ..."`
 - `"Failed to start process: <reason>"` — the port/PTY backend refused to start
-- `"Command timed out after <n>ms. Partial output captured before termination:\n<TOON>"` — `async: false` only
+- `"Command timed out after <n>ms. Output captured before termination:\n\n<header>\n\n<output>"` — `async: false` only
 - `"Command execution failed: <reason>"` — the child could not be streamed
 
 **Examples**
@@ -578,11 +587,11 @@ dropped, and readers report `truncated`, `dropped_bytes` and `dropped_lines`, so
 ```bash
 # Short command: the result comes back inline
 execute_command(command="git status", working_dir="/repo")
-# → exit_code: 0, stdout: "..."
+# → exit_code: 0, cwd: "/repo"  +  the `git status` output
 
 # Long command: the reply says it is still running
 execute_command(command="mix test", working_dir="/repo", wait_ms=5000)
-# → process_id: "proc_…", status: running, stdout: "<partial>"
+# → process_id: "proc_…", status: running  +  the partial output so far
 read_process_output(process_id="proc_…", offset=0)
 
 # Historical blocking behaviour

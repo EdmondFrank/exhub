@@ -199,4 +199,32 @@ defmodule Exhub.MCP.Tools.Desktop.HelpersTest do
       assert Helpers.put_cwd(%{"cwd" => "/a"}, "/b") == %{"cwd" => "/a"}
     end
   end
+
+  describe "text_body/2" do
+    test "renders a key: value header, a blank line, then the payload" do
+      assert Helpers.text_body([{"exit_code", 0}, {"cwd", "/tmp"}], "hello\nworld") ==
+               "exit_code: 0\ncwd: /tmp\n\nhello\nworld"
+    end
+
+    test "passes output through unescaped" do
+      body = Helpers.text_body([{"exit_code", 1}], ~s(a "quoted" line\n))
+
+      assert body =~ ~s(a "quoted" line\n)
+      refute body =~ ~s(\\n)
+    end
+
+    test "drops nil header entries, so an absent field simply does not appear" do
+      assert Helpers.text_body([{"exit_code", nil}, {"status", :running}], "") ==
+               "status: running"
+    end
+
+    test "keeps a nested header value on one line" do
+      assert Helpers.text_body([{"proxy_env", %{"attempt" => 2}}], "") ==
+               ~s(proxy_env: {"attempt":2})
+    end
+
+    test "sanitizes invalid UTF-8 in the payload" do
+      assert Helpers.text_body([], <<104, 105, 186, 77>>) == "hi\uFFFD" <> "M"
+    end
+  end
 end

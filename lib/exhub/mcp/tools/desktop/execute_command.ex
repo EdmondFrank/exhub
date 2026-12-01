@@ -50,6 +50,10 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
     `async: false` blocks up to `timeout_ms` and kills the command there.
     `interactive: true` keeps stdin open and answers immediately with the id.
 
+    The reply is plain text: `key: value` lines (`exit_code`, `cwd`,
+    `process_id`, …), a blank line, then the command's output exactly as it was
+    printed.
+
     Processes are cleaned up after 1 hour of inactivity.
     """
   end
@@ -156,7 +160,7 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
             working_dir
           )
 
-        {:reply, Helpers.toon_response(Response.tool(), payload), frame}
+        {:reply, Response.text(Response.tool(), render(payload)), frame}
 
       {:error, reason} ->
         reply_error(frame, "Failed to start process: #{reason}")
@@ -185,7 +189,7 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
             ProcessStore.remove(process_id)
 
             payload = acc |> result_payload() |> Helpers.put_cwd(working_dir)
-            {:reply, Helpers.toon_response(Response.tool(), payload), frame}
+            {:reply, Response.text(Response.tool(), render(payload)), frame}
 
           {:error, reason} ->
             ProcessStore.remove(process_id)
@@ -210,7 +214,7 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
               |> cap_output()
               |> Helpers.put_cwd(working_dir)
 
-            {:reply, Helpers.toon_response(Response.tool(), payload), frame}
+            {:reply, Response.text(Response.tool(), render(payload)), frame}
         end
 
       {:error, reason} ->
@@ -222,7 +226,7 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
     case run_with_proxy_fallback(command, working_dir, timeout_ms) do
       {:ok, result} ->
         payload = result |> Helpers.put_cwd(working_dir)
-        {:reply, Helpers.toon_response(Response.tool(), payload), frame}
+        {:reply, Response.text(Response.tool(), render(payload)), frame}
 
       {:timeout, result} ->
         reply_error(frame, timeout_message(result, timeout_ms))
@@ -380,6 +384,46 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
     {:reply, Response.tool() |> Response.error(message), frame}
   end
 
+  # Header order for a rendered reply; unrecognised keys follow in key order, so
+  # two replies of the same shape always read the same way.
+  @header_order ~w(status exit_code process_id pid interactive pty backend waited_ms timed_out
+                   timeout_ms cwd proxy_env hint)
+
+  # Streams are the body, not header fields: they are what the caller actually
+  # reads, and TOON-quoting them (every newline as `\n`) is what that bought us
+  # nothing on — see `Helpers.text_body/2`.
+  @stream_keys ~w(stdout stderr)
+
+  defp render(payload) do
+    {streams, header} = Map.split(payload, @stream_keys)
+
+    header =
+      header
+      |> Enum.sort_by(fn {key, _value} -> {header_rank(key), key} end)
+      |> Enum.to_list()
+
+    body = stream_body(Map.get(streams, "stdout", ""), Map.get(streams, "stderr", ""))
+
+    Helpers.text_body(header, body)
+  end
+
+  defp header_rank(key) do
+    Enum.find_index(@header_order, &(&1 == key)) || length(@header_order)
+  end
+
+  # stdout first; stderr gets a separator only when it has content, since most
+  # commands never write to it and an always-present label is pure overhead.
+  # Output stays verbatim, so the separator only adds the newline stdout did not
+  # already end with.
+  defp stream_body("", ""), do: ""
+  defp stream_body(stdout, ""), do: stdout
+  defp stream_body("", stderr), do: "--- stderr ---\n" <> stderr
+
+  defp stream_body(stdout, stderr) do
+    separator = if String.ends_with?(stdout, "\n"), do: "", else: "\n"
+    stdout <> separator <> "--- stderr ---\n" <> stderr
+  end
+
   defp timeout_message(result, timeout_ms) do
     payload =
       result
@@ -391,8 +435,8 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
       )
       |> cap_output()
 
-    "Command timed out after #{timeout_ms}ms. Partial output captured before termination:\n" <>
-      Helpers.toon_encode(payload)
+    "Command timed out after #{timeout_ms}ms. Output captured before termination:\n\n" <>
+      render(payload)
   end
 
   defp cap_output(result) do

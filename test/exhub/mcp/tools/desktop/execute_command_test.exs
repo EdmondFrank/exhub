@@ -65,6 +65,17 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
       assert text =~ "3"
     end
 
+    test "keeps both streams verbatim, stderr behind its separator" do
+      params = %{command: "printf 'out\\n'; echo err 1>&2", working_dir: @tmp_dir}
+
+      {:reply, resp, %{}} = ExecuteCommand.execute(params, %{})
+
+      refute resp.isError
+      # One blank line after the header, then the streams — nothing quoted or
+      # escaped, and no doubled newline before the separator.
+      assert body(resp) == "out\n--- stderr ---\nerr\n"
+    end
+
     test "answers with a process_id when the command outlives wait_ms" do
       # Emit some output, then hang well past the wait window.
       params = %{
@@ -78,8 +89,8 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
       refute resp.isError
       assert field(resp, "status") == "running"
       assert is_integer(field(resp, "pid"))
-      assert field(resp, "stdout") =~ "line1"
-      assert field(resp, "stdout") =~ "line2"
+      assert body(resp) =~ "line1"
+      assert body(resp) =~ "line2"
       assert field(resp, "hint") =~ "read_process_output"
 
       process_id = field(resp, "process_id")
@@ -89,7 +100,7 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
       # process is still running.
       {:reply, read, %{}} = ReadProcessOutput.execute(%{process_id: process_id}, %{})
       assert field(read, "status") == "running"
-      assert field(read, "output") =~ "line1"
+      assert body(read) =~ "line1"
     end
 
     test "records the real child OS pid, never a look-alike" do
@@ -214,7 +225,7 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
       assert field(resp, "auto_newline") == true
 
       {:reply, read, _} = ReadProcessOutput.execute(%{process_id: process_id}, %{})
-      assert field(read, "output") =~ "hello"
+      assert body(read) =~ "hello"
     end
 
     test "a failed PTY start returns an error response instead of raising" do
@@ -233,17 +244,41 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
 
   defp text(resp), do: Enum.map_join(resp.content, "\n", & &1["text"])
 
-  defp decode_response(resp) do
-    try do
-      Toon.decode!(text(resp))
-    rescue
-      _ ->
-        {:ok, map} = Jason.decode(text(resp))
-        map
+  # Replies are plain text — a `key: value` header, a blank line, then the raw
+  # streams (see `Exhub.MCP.Desktop.Helpers.text_body/2`). Fields come from the
+  # header, output from the body.
+  defp header(resp) do
+    resp
+    |> text()
+    |> String.split("\n\n", parts: 2)
+    |> hd()
+    |> String.split("\n")
+    |> Map.new(fn line ->
+      case String.split(line, ": ", parts: 2) do
+        [key, value] -> {key, coerce(value)}
+        [key] -> {key, ""}
+      end
+    end)
+  end
+
+  defp field(resp, name), do: header(resp)[name]
+
+  defp body(resp) do
+    case String.split(text(resp), "\n\n", parts: 2) do
+      [_header, body] -> body
+      [_header] -> ""
     end
   end
 
-  defp field(resp, name), do: decode_response(resp)[name]
+  defp coerce("true"), do: true
+  defp coerce("false"), do: false
+
+  defp coerce(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> value
+    end
+  end
 
   defp safe_kill(process_id) do
     KillProcess.execute(%{process_id: process_id}, %{})

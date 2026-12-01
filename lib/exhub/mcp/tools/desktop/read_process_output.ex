@@ -18,9 +18,11 @@ defmodule Exhub.MCP.Tools.Desktop.ReadProcessOutput do
     """
     Read output from a previously started process.
 
-    Returns the stdout/stderr output from a process started by execute_command.
-    Use the offset parameter to read incrementally (for polling long-running
-    commands). The process status and exit code are also returned.
+    Returns the output from a process started by execute_command. Use the offset
+    parameter to read incrementally (for polling long-running commands).
+
+    The reply is plain text: `key: value` lines (`status`, `exit_code`, `offset`,
+    `lines_returned`, `has_more`, …), a blank line, then the output verbatim.
 
     Each process buffers at most `Exhub.MCP.Desktop.ProcessStore.max_output_bytes/0`
     (1 MB); beyond that the oldest lines are dropped and the reply reports
@@ -75,18 +77,20 @@ defmodule Exhub.MCP.Tools.Desktop.ReadProcessOutput do
 
         resp =
           Response.tool()
-          |> Helpers.toon_response(%{
-            "output" => sliced,
-            "offset" => offset,
-            "lines_returned" => lines_returned,
-            "total_lines" => result.total_lines,
-            "status" => to_string(result.status),
-            "exit_code" => result.exit_code,
-            "has_more" => has_more,
-            "truncated" => result.truncated,
-            "dropped_bytes" => result.dropped_bytes,
-            "dropped_lines" => result.dropped_lines
-          })
+          |> Helpers.text_response(
+            [
+              {"status", to_string(result.status)},
+              {"exit_code", result.exit_code},
+              {"offset", offset},
+              {"lines_returned", lines_returned},
+              {"total_lines", result.total_lines},
+              {"has_more", has_more},
+              {"truncated", result.truncated},
+              {"dropped_bytes", positive(result.dropped_bytes)},
+              {"dropped_lines", positive(result.dropped_lines)}
+            ],
+            sliced
+          )
 
         {:reply, resp, frame}
 
@@ -100,4 +104,10 @@ defmodule Exhub.MCP.Tools.Desktop.ReadProcessOutput do
         {:reply, resp, frame}
     end
   end
+
+  # Zero means "nothing was dropped", which is the normal case: leaving the line
+  # out keeps the header to what the caller has to act on.
+  defp positive(nil), do: nil
+  defp positive(0), do: nil
+  defp positive(count), do: count
 end

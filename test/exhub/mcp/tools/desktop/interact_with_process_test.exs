@@ -26,7 +26,7 @@ defmodule Exhub.MCP.Tools.Desktop.InteractWithProcessTest do
       )
 
     refute resp.isError, "execute_command failed: #{inspect(resp.content)}"
-    extract_field(resp, "process_id")
+    plain_field(resp, "process_id")
   end
 
   defp safe_kill(process_id) do
@@ -43,20 +43,61 @@ defmodule Exhub.MCP.Tools.Desktop.InteractWithProcessTest do
     |> Map.get("text")
   end
 
-  defp decode_response(resp) do
+  defp extract_field(resp, field) do
     text = response_text(resp)
 
     try do
-      Toon.decode!(text)
+      Toon.decode!(text)[field]
     rescue
       _ ->
         {:ok, map} = Jason.decode(text)
-        map
+        map[field]
     end
   end
 
-  defp extract_field(resp, field) do
-    decode_response(resp)[field]
+  # `execute_command`/`read_process_output` reply with plain text — a
+  # `key: value` header, a blank line, then the raw output (see
+  # `Helpers.text_body/2`) — so fields come from the header and the transcript
+  # from the body.
+  defp plain_field(resp, name) do
+    resp |> response_text() |> header() |> Map.get(name)
+  end
+
+  defp body(resp) do
+    case String.split(response_text(resp), "\n\n", parts: 2) do
+      [_header, body] -> body
+      [_header] -> ""
+    end
+  end
+
+  defp header(text) do
+    text
+    |> String.split("\n\n", parts: 2)
+    |> hd()
+    |> String.split("\n")
+    |> Map.new(fn line ->
+      case String.split(line, ": ", parts: 2) do
+        [key, value] -> {key, coerce(value)}
+        [key] -> {key, ""}
+      end
+    end)
+  end
+
+  defp body(text) do
+    case String.split(text, "\n\n", parts: 2) do
+      [_header, body] -> body
+      [_header] -> ""
+    end
+  end
+
+  defp coerce("true"), do: true
+  defp coerce("false"), do: false
+
+  defp coerce(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> value
+    end
   end
 
   # ==========================================================================

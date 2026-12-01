@@ -24,19 +24,41 @@ defmodule Exhub.MCP.Tools.Desktop.ReadProcessOutputTest do
     |> Map.get("text")
   end
 
-  defp decode_response(resp) do
-    text = response_text(resp)
+  # Replies are plain text — a `key: value` header, a blank line, then the
+  # transcript (see `Exhub.MCP.Desktop.Helpers.text_body/2`). Fields come from
+  # the header, output from the body.
+  defp header(resp) do
+    resp
+    |> response_text()
+    |> String.split("\n\n", parts: 2)
+    |> hd()
+    |> String.split("\n")
+    |> Map.new(fn line ->
+      case String.split(line, ": ", parts: 2) do
+        [key, value] -> {key, coerce(value)}
+        [key] -> {key, ""}
+      end
+    end)
+  end
 
-    try do
-      Toon.decode!(text)
-    rescue
-      _ ->
-        {:ok, map} = Jason.decode(text)
-        map
+  defp field(resp, name), do: header(resp)[name]
+
+  defp body(resp) do
+    case String.split(response_text(resp), "\n\n", parts: 2) do
+      [_header, body] -> body
+      [_header] -> ""
     end
   end
 
-  defp field(resp, name), do: decode_response(resp)[name]
+  defp coerce("true"), do: true
+  defp coerce("false"), do: false
+
+  defp coerce(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> value
+    end
+  end
 
   defp safe_kill(process_id) do
     KillProcess.execute(%{process_id: process_id}, %{})
@@ -91,7 +113,7 @@ defmodule Exhub.MCP.Tools.Desktop.ReadProcessOutputTest do
         ReadProcessOutput.execute(%{process_id: process_id, offset: 5, length: 3}, %{})
 
       assert field(read, "lines_returned") == 3
-      assert field(read, "output") == "l06\nl07\nl08"
+      assert body(read) == "l06\nl07\nl08"
       # 6 lines remain (l06..l10 + trailing ""), so more are available. Reading
       # `offset + length` against an already offset-sliced buffer reported false.
       assert field(read, "has_more") == true
