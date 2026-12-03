@@ -23,6 +23,16 @@
 ;; The buffer fetches only `GET /gitee/diff' (the detail payload does not carry
 ;; the diff), asynchronously when `exhub-gitee-dashboard-async' is non-nil, and
 ;; discards a response that a newer refresh has superseded.
+;;
+;; Filtering is opt-in.  `f' keeps only the hunks the backend (Smart Decide)
+;; judges relevant to a review focus, and `F' edits that focus.  The focus is
+;; user-supplied -- it is not derived from the pull request -- so a reviewer can
+;; narrow a large diff to what they are currently looking at.  Filtering drops
+;; the other hunks; `f' again shows the full diff.
+;;
+;; The diff washing, section rendering, filter statistics and the `f'/`F' mode
+;; are shared with `exhub-diff-filter.el' (which also serves a normal Magit
+;; diff buffer); this file adds only the Gitee fetch, header and browse command.
 
 ;;; Code:
 
@@ -32,10 +42,11 @@
 (require 'exhub-gitee-dashboard-vars)
 (require 'exhub-gitee-dashboard-fetch)
 (require 'exhub-gitee-dashboard-format)
+(require 'exhub-diff-filter)
 
 (defvar exhub-gitee-dashboard-diff-mode-map
   (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map magit-diff-mode-map)
+    (set-keymap-parent map exhub-diff-filter-mode-map)
     map)
   "Keymap for `exhub-gitee-dashboard-diff-mode'.
 Section motion and expansion -- `TAB', `S-TAB', `n', `p', `^' and the level
@@ -45,25 +56,14 @@ keys -- come from `magit-section-mode-map'.")
   "Request plist of the current diff buffer.
 Holds :kind, :ref, :subject, :repo, :title and :url.")
 
-(defvar-local exhub-gitee-dashboard--diff-generation 0
-  "Identifier of the newest in-flight diff fetch of the current buffer.
-A response whose generation no longer matches is discarded, so a slow request
-can never overwrite the result of a newer one.")
-
-(define-derived-mode exhub-gitee-dashboard-diff-mode magit-diff-mode "GiteeDiff"
+(define-derived-mode exhub-gitee-dashboard-diff-mode exhub-diff-filter-mode "GiteeDiff"
   "Major mode for the diff of a Gitee pull request.
 Magit supplies the sections (`TAB' collapses and expands a file or a hunk),
 the hunk faces and the section motion; the content is written by the
 dashboard, so the buffer is read-only."
-  (setq-local buffer-read-only t)
-  (setq-local truncate-lines nil)
-  ;; Nothing here belongs to a repository, so reloading must refetch the diff
-  ;; instead of letting Magit run `git diff' in `default-directory'.
+  ;; The Gitee buffer refetches from the backend instead of refiltering a
+  ;; stored local diff, so override the general mode's revert function.
   (setq-local revert-buffer-function #'exhub-gitee-dashboard--diff-revert)
-  ;; Sections take their keymap from these variables, so emptying them keeps
-  ;; Magit's stage/apply/discard/reverse/visit commands out of the buffer.
-  (setq-local magit-file-section-map (make-sparse-keymap))
-  (setq-local magit-hunk-section-map (make-sparse-keymap))
   (magit-set-header-line-format " Gitee Diff | 加载中…"))
 
 (define-key exhub-gitee-dashboard-diff-mode-map (kbd "TAB")
@@ -72,6 +72,10 @@ dashboard, so the buffer is read-only."
   #'exhub-gitee-dashboard-diff-toggle-section)
 (define-key exhub-gitee-dashboard-diff-mode-map (kbd "g")
   #'exhub-gitee-dashboard-diff-refresh)
+(define-key exhub-gitee-dashboard-diff-mode-map (kbd "f")
+  #'exhub-gitee-dashboard-diff-toggle-filter)
+(define-key exhub-gitee-dashboard-diff-mode-map (kbd "F")
+  #'exhub-gitee-dashboard-diff-set-focus)
 (define-key exhub-gitee-dashboard-diff-mode-map (kbd "o")
   #'exhub-gitee-dashboard-diff-browse)
 (define-key exhub-gitee-dashboard-diff-mode-map (kbd "q") #'quit-window)
@@ -82,125 +86,60 @@ dashboard, so the buffer is read-only."
           (or (plist-get request :repo) "-")
           (or (plist-get request :ref) "-")))
 
-(defun exhub-gitee-dashboard--diff-lines (diff)
-  "Return the unified DIFF as a list of lines, without a trailing empty line."
-  (let ((lines (split-string (or diff "") "\n")))
-    (if (and lines (not (string-empty-p (car (last lines)))))
-        lines
-      (butlast lines))))
-
-(defun exhub-gitee-dashboard--diff-stats (lines)
-  "Return (FILES ADDED DELETED) counted from the unified diff LINES.
-The `+++' / `---' file headers are not changes, so they are skipped before
-the one-character added / deleted prefixes are counted."
-  (let ((files 0) (added 0) (deleted 0))
-    (dolist (line lines)
-      (cond
-       ((string-prefix-p "diff --git " line) (setq files (1+ files)))
-       ((string-prefix-p "+++ " line))
-       ((string-prefix-p "--- " line))
-       ((string-prefix-p "+" line) (setq added (1+ added)))
-       ((string-prefix-p "-" line) (setq deleted (1+ deleted)))))
-    (list files added deleted)))
-
-(defun exhub-gitee-dashboard--diff-section-counts ()
-  "Return (FILES HUNKS) covered by the sections of the current buffer.
-Return nil when the buffer holds no Magit section, i.e. when the diff is being
-shown as plain text."
-  (when magit-root-section
-    (let ((files (oref magit-root-section children)))
-      (list (length files)
-            (apply #'+ 0 (mapcar (lambda (file) (length (oref file children)))
-                                 files))))))
+(defun exhub-gitee-dashboard--diff-active-purpose ()
+  "Return the review focus to send to the backend, or nil when unfiltered."
+  (and exhub-diff-filter--enabled
+       (not (string-empty-p (or exhub-diff-filter--purpose "")))
+       exhub-diff-filter--purpose))
 
 (defun exhub-gitee-dashboard--diff-header-line (request lines stats hunks
-                                                       generated fallback)
+                                                       generated fallback filter)
   "Return the header line of a diff buffer for REQUEST.
 LINES is the number of diff lines, STATS the (FILES ADDED DELETED) triple,
 HUNKS the number of hunks Magit parsed (nil when the diff is plain text),
-GENERATED the backend timestamp and FALLBACK non-nil when Magit could not
-parse the diff."
+GENERATED the backend timestamp, FALLBACK non-nil when Magit could not parse
+the diff, and FILTER the purpose-filter statistics (nil when it did not run)."
   (pcase-let ((`(,files ,added ,deleted) stats))
-    (format (concat " %s!%s · Diff | %d 个文件 · +%d / -%d · %d 行%s%s"
-                    " | 更新 %s | TAB 折叠  S-TAB 全部  g 刷新  o 浏览器  q 退出")
+    (format (concat " %s!%s · Diff | %d 个文件 · +%d / -%d · %d 行%s%s%s"
+                    " | 更新 %s | TAB 折叠  S-TAB 全部  %s  F 关注点  g 刷新  o 浏览器  q 退出")
             (or (plist-get request :repo) "-")
             (or (plist-get request :ref) "-")
             files added deleted lines
             (if hunks (format " · %d hunk" hunks) "")
             (if fallback "（纯文本回退）" "")
-            (or generated "-"))))
-
-(defun exhub-gitee-dashboard--diff-strip-prefixes ()
-  "Drop the a/ and b/ prefixes Gitee puts on the file headers of a diff.
-Magit's washer expects the `--no-prefix' form of the headers, which `git diff
---no-prefix' produces; left as they are, every file would be shown as
-`a/x -> b/x', i.e. as if it had been renamed."
-  (save-excursion
-    (goto-char (point-min))
-    (while (not (eobp))
-      (cond
-       ((looking-at "^diff --git a/\\(.+\\) b/\\(.+\\)$")
-        (let ((old (match-string 1))
-              (new (match-string 2)))
-          (when (equal old new)
-            (replace-match (concat "diff --git " old " " old) t t))))
-       ((looking-at "^--- a/\\(.+\\)$")
-        (replace-match (concat "--- " (match-string 1)) t t))
-       ((looking-at "^\\+\\+\\+ b/\\(.+\\)$")
-        (replace-match (concat "+++ " (match-string 1)) t t)))
-      (forward-line 1))))
-
-(defun exhub-gitee-dashboard--diff-wash (diff)
-  "Replace the buffer content with DIFF, washed into Magit sections.
-Return non-nil when Magit parsed DIFF, in which case the buffer shows file and
-hunk sections.  Otherwise it keeps the plain text, which is still readable but
-has no sections and no hunk faces."
-  (let ((inhibit-read-only t))
-    (erase-buffer)
-    (insert diff)
-    (unless (string-suffix-p "\n" diff) (insert "\n"))
-    (goto-char (point-min))
-    (exhub-gitee-dashboard--diff-strip-prefixes)
-    (let ((washed
-           (condition-case err
-               (progn
-                 ;; Reusing the previous tree lets a collapsed file stay
-                 ;; collapsed across a refresh, exactly as in a Magit buffer.
-                 (magit-insert-section (diffbuf)
-                   (magit-diff-wash-diffs '("--no-prefix")))
-                 ;; Magit paints the hunk bodies right after a refresh.
-                 (magit-section-show magit-root-section)
-                 ;; A diff Magit recognizes always yields at least one file.
-                 (> (length (oref magit-root-section children)) 0))
-             (error
-              (message "Gitee diff: Magit could not parse the diff: %s"
-                       (error-message-string err))
-              nil))))
-      (goto-char (point-min))
-      (unless washed
-        ;; Keep the text, which is still better than an empty buffer.
-        (setq magit-root-section nil)
-        (erase-buffer)
-        (insert diff)
-        (unless (string-suffix-p "\n" diff) (insert "\n"))
-        (goto-char (point-min)))
-      washed)))
+            (or (exhub-diff-filter--filter-summary filter) "")
+            (or generated "-")
+            (if (and filter (exhub-gitee-dashboard--get filter "applied"))
+                "f 显示全部"
+              "f 过滤"))))
 
 (defun exhub-gitee-dashboard--render-diff (request data)
   "Render the diff payload DATA described by REQUEST into the current buffer."
   (let* ((diff (or (exhub-gitee-dashboard--get data "diff") ""))
          (empty (string-empty-p (string-trim diff)))
+         (filter (exhub-gitee-dashboard--get data "filter"))
          washed)
+    (setq-local exhub-diff-filter--info filter)
+    (when filter
+      (if (exhub-gitee-dashboard--get filter "applied")
+          (setq-local exhub-diff-filter--purpose
+                      (exhub-gitee-dashboard--get filter "purpose"))
+        (when exhub-diff-filter--enabled
+          (setq-local exhub-diff-filter--enabled nil)
+          (message "Gitee diff: filter not applied (%s)"
+                   (or (exhub-gitee-dashboard--get filter "error")
+                       (exhub-gitee-dashboard--get filter "reason")
+                       "unknown")))))
     (if empty
         (let ((inhibit-read-only t))
           (setq magit-root-section nil)
           (erase-buffer)
           (insert "（无变更）\n")
           (goto-char (point-min)))
-      (setq washed (exhub-gitee-dashboard--diff-wash diff)))
-    (let* ((lines (exhub-gitee-dashboard--diff-lines diff))
-           (stats (if lines (exhub-gitee-dashboard--diff-stats lines) '(0 0 0)))
-           (counts (and washed (exhub-gitee-dashboard--diff-section-counts))))
+      (setq washed (exhub-diff-filter--wash diff)))
+    (let* ((lines (exhub-diff-filter--lines diff))
+           (stats (if lines (exhub-diff-filter--stats lines) '(0 0 0)))
+           (counts (and washed (exhub-diff-filter--section-counts))))
       (magit-set-header-line-format
        (exhub-gitee-dashboard--diff-header-line
         request
@@ -208,7 +147,8 @@ has no sections and no hunk faces."
         stats
         (nth 1 counts)
         (exhub-gitee-dashboard--get data "generated_at")
-        (and (not empty) (not washed)))))
+        (and (not empty) (not washed))
+        filter)))
     (set-buffer-modified-p nil)))
 
 (defun exhub-gitee-dashboard--diff-error (request message)
@@ -274,31 +214,36 @@ Returns the buffer so the caller can display it."
 A stale response (a newer refresh started meanwhile) is dropped."
   (let* ((buffer (exhub-gitee-dashboard--diff-buffer request))
          (generation (with-current-buffer buffer
-                       (setq exhub-gitee-dashboard--diff-generation
-                             (1+ (or exhub-gitee-dashboard--diff-generation 0))))))
+                       (setq exhub-diff-filter--generation
+                             (1+ (or exhub-diff-filter--generation 0))))))
     (exhub-gitee-dashboard--fetch-diff-async
      (plist-get request :ref) (plist-get request :subject)
      (lambda (data error)
        (when (and (buffer-live-p buffer)
                   (with-current-buffer buffer
                     (and (derived-mode-p 'exhub-gitee-dashboard-diff-mode)
-                         (eql generation exhub-gitee-dashboard--diff-generation))))
-         (exhub-gitee-dashboard--diff-render-or-error request data error))))
+                         (eql generation exhub-diff-filter--generation))))
+         (exhub-gitee-dashboard--diff-render-or-error request data error)))
+     (with-current-buffer buffer
+       (exhub-gitee-dashboard--diff-active-purpose)))
     buffer))
 
 (defun exhub-gitee-dashboard--fetch-diff-into-buffer (request)
   "Fetch REQUEST's diff into its buffer, leaving display to the caller."
-  (exhub-gitee-dashboard--diff-buffer request)
-  (if exhub-gitee-dashboard-async
-      (exhub-gitee-dashboard--refresh-diff-async request)
-    (pcase-let ((`(,data ,error)
-                 (condition-case err
-                     (list (exhub-gitee-dashboard--fetch-diff
-                            (plist-get request :ref)
-                            (plist-get request :subject))
-                           nil)
-                   (error (list nil (error-message-string err))))))
-      (exhub-gitee-dashboard--diff-render-or-error request data error))))
+  (let* ((buffer (exhub-gitee-dashboard--diff-buffer request))
+         (purpose (with-current-buffer buffer
+                    (exhub-gitee-dashboard--diff-active-purpose))))
+    (if exhub-gitee-dashboard-async
+        (exhub-gitee-dashboard--refresh-diff-async request)
+      (pcase-let ((`(,data ,error)
+                   (condition-case err
+                       (list (exhub-gitee-dashboard--fetch-diff
+                              (plist-get request :ref)
+                              (plist-get request :subject)
+                              purpose)
+                             nil)
+                     (error (list nil (error-message-string err))))))
+        (exhub-gitee-dashboard--diff-render-or-error request data error)))))
 
 (defun exhub-gitee-dashboard--diff-revert (&rest _)
   "Reload the current diff buffer from the backend.
@@ -317,6 +262,50 @@ must not fall through to Magit, which would ask git for a diff of
         (exhub-gitee-dashboard--diff-loading request)
         (exhub-gitee-dashboard--fetch-diff-into-buffer request))
     (pop-to-buffer (exhub-gitee-dashboard--fetch-diff-into-buffer request))))
+
+(defun exhub-gitee-dashboard--diff-read-purpose ()
+  "Read a review focus, defaulting to the current focus or the PR title."
+  (exhub-diff-filter--read-purpose
+   (plist-get exhub-gitee-dashboard--diff-request :title)))
+
+(defun exhub-gitee-dashboard--diff-apply-purpose (purpose)
+  "Store PURPOSE and refetch the current diff filtered by it."
+  (setq-local exhub-diff-filter--purpose purpose)
+  (setq-local exhub-diff-filter--enabled t)
+  (exhub-gitee-dashboard--open-diff exhub-gitee-dashboard--diff-request)
+  (message "Gitee diff: filtering by %s" purpose))
+
+(defun exhub-gitee-dashboard--diff-clear-filter ()
+  "Refetch the current diff without the purpose filter."
+  (setq-local exhub-diff-filter--enabled nil)
+  (exhub-gitee-dashboard--open-diff exhub-gitee-dashboard--diff-request)
+  (message "Gitee diff: showing the full diff"))
+
+;;;###autoload
+(defun exhub-gitee-dashboard-diff-toggle-filter ()
+  "Toggle filtering the diff to the hunks relevant to a review focus.
+Enabling asks for the focus; disabling shows the full diff again."
+  (interactive)
+  (unless (derived-mode-p 'exhub-gitee-dashboard-diff-mode)
+    (user-error "Not in a Gitee diff buffer"))
+  (if exhub-diff-filter--enabled
+      (exhub-gitee-dashboard--diff-clear-filter)
+    (let ((purpose (exhub-gitee-dashboard--diff-read-purpose)))
+      (if (string-empty-p purpose)
+          (user-error "No review focus supplied")
+        (exhub-gitee-dashboard--diff-apply-purpose purpose)))))
+
+;;;###autoload
+(defun exhub-gitee-dashboard-diff-set-focus ()
+  "Set the review focus and show only the hunks relevant to it.
+An empty focus disables filtering and shows the full diff."
+  (interactive)
+  (unless (derived-mode-p 'exhub-gitee-dashboard-diff-mode)
+    (user-error "Not in a Gitee diff buffer"))
+  (let ((purpose (exhub-gitee-dashboard--diff-read-purpose)))
+    (if (string-empty-p purpose)
+        (exhub-gitee-dashboard--diff-clear-filter)
+      (exhub-gitee-dashboard--diff-apply-purpose purpose))))
 
 ;;;###autoload
 (defun exhub-gitee-dashboard-diff-toggle-section ()

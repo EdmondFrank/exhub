@@ -201,6 +201,14 @@ defmodule Exhub.Gitee.DashboardTest do
     test "normalizes a body that is not a diff to an empty string" do
       assert Dashboard.shape_diff("42", %{"message" => "未找到Pull Request"})["diff"] == ""
     end
+
+    test "carries the purpose filter stats when they are supplied" do
+      filter = %{"applied" => true, "hunks_total" => 2, "hunks_kept" => 1}
+      payload = Dashboard.shape_diff("42", "diff", filter)
+
+      assert payload["filter"] == filter
+      refute Map.has_key?(Dashboard.shape_diff("42", "diff"), "filter")
+    end
   end
 
   describe "diff_text/1" do

@@ -442,7 +442,8 @@ A stale response (a newer refresh started meanwhile) is dropped."
 (defun exhub-gitee-dashboard-detail-diff ()
   "Open the diff of the pull request of the current detail buffer.
 The diff goes to its own buffer, where Magit's sections render it: `TAB'
-collapses and expands a file or a hunk."
+collapses and expands a file or a hunk, and `f' filters the hunks by a
+user-supplied review focus."
   (interactive)
   (let ((request exhub-gitee-dashboard--detail-request))
     (unless (and (derived-mode-p 'exhub-gitee-dashboard-detail-mode) request)

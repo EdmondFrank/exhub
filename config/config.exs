@@ -305,6 +305,32 @@ config :exhub, Exhub.MCP.Hub.ToolRelevance,
   exclude_servers: ["mcp-hub"],
   fallback: true
 
+# Unified diffs: Smart Decide (System One) relevance filter applied to diff
+# hunks when a review focus is supplied. Used by the Gitee dashboard's pull
+# request diff (`f`/`F` in `exhub-gitee-dashboard-diff-mode`) and by the
+# general `exhub-diff-filter` command for normal Magit diff buffers (which
+# calls `POST /diff/filter`).
+#   - `enabled`: master switch
+#   - `model`: System One model id (default d3-flash)
+#   - `threshold`: minimum `noul` probability to keep a hunk
+#   - `max_concurrency`: concurrent System One requests (one hunk per request)
+#   - `timeout`: per-request timeout in milliseconds
+#   - `state_char_limit`: max characters of a hunk sent as the decision state
+#   - `purpose_char_limit`: max characters of the review focus in `instructions`
+#   - `max_hunks`: skip filtering (return the full diff) above this many hunks
+#   - `fallback`: return the full diff when nothing is judged relevant
+# In-code defaults in `Exhub.DiffFilter` apply for any missing key.
+config :exhub, Exhub.DiffFilter,
+  enabled: true,
+  model: "d3-flash",
+  threshold: 0.5,
+  max_concurrency: 8,
+  timeout: 30_000,
+  state_char_limit: 6000,
+  purpose_char_limit: 2000,
+  max_hunks: 120,
+  fallback: true
+
 # Browser Agent — Jev-style loop over kuri (observation/interaction) and
 # Smart Decide (operation + target policy).
 #   - `backend`: `:http` drives the ExHub-managed kuri daemon, whose HTTP API

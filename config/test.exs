@@ -8,6 +8,11 @@ config :exhub, :port, 0
 # test/exhub/mcp/brain/search/relevance_test.exs.
 config :exhub, Exhub.MCP.Brain.Search.Relevance, enabled: false
 
+# Keep the diff purpose filter offline and deterministic: it calls Smart
+# Decide only when a review purpose is supplied, and is exercised directly with
+# an injected decider in test/exhub/diff_filter_test.exs.
+config :exhub, Exhub.DiffFilter, enabled: false
+
 # Likewise for Desktop `search_files` semantic mode: disable the Smart Decide
 # relevance filter by default so the probe-backed tool tests stay offline. The
 # filter is exercised directly (with an injected decider) in

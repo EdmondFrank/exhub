@@ -208,13 +208,17 @@ issue.  Returns an alist with `detail', `timeline' and `timeline_total'."
   (exhub-gitee-dashboard--request
    "/gitee/detail" (exhub-gitee-dashboard--detail-params kind ref subject)))
 
-(defun exhub-gitee-dashboard--diff-params (ref subject)
+(defun exhub-gitee-dashboard--diff-params (ref subject &optional purpose)
   "Return the query parameters of the diff request of REF in SUBJECT.
 REF is the pull request iid and SUBJECT its numeric project id; the Gitee diff
-endpoint is keyed by both."
-  (list (list "ref" (or ref ""))
-        (list "subject" (or subject ""))
-        (list "enterprise_id" (number-to-string exhub-gitee-dashboard-enterprise-id))))
+endpoint is keyed by both.  PURPOSE, when non-empty, is the review focus the
+backend filters the hunks by."
+  (append
+   (list (list "ref" (or ref ""))
+         (list "subject" (or subject ""))
+         (list "enterprise_id" (number-to-string exhub-gitee-dashboard-enterprise-id)))
+   (when (and purpose (not (string-empty-p purpose)))
+     (list (list "purpose" purpose)))))
 
 (defun exhub-gitee-dashboard--program-params (program-id)
   "Return the query parameters of a program (项目集) request.
@@ -240,17 +244,20 @@ PROGRAM-ID is the numeric program id."
   (exhub-gitee-dashboard--request-async
    "/gitee/detail" (exhub-gitee-dashboard--detail-params kind ref subject) callback))
 
-(defun exhub-gitee-dashboard--fetch-diff (ref subject)
+(defun exhub-gitee-dashboard--fetch-diff (ref subject &optional purpose)
   "Fetch the unified diff of pull request REF in project SUBJECT.
-Returns an alist with `ref', `diff' and `generated_at'; `diff' is the raw
+PURPOSE, when non-empty, filters the hunks to those the backend judges
+relevant to that review focus.  Returns an alist with `ref', `diff' and
+`generated_at', plus `filter' when PURPOSE was supplied; `diff' is the
 unified diff text."
   (exhub-gitee-dashboard--request
-   "/gitee/diff" (exhub-gitee-dashboard--diff-params ref subject)))
+   "/gitee/diff" (exhub-gitee-dashboard--diff-params ref subject purpose)))
 
-(defun exhub-gitee-dashboard--fetch-diff-async (ref subject callback)
-  "Fetch the diff of REF/SUBJECT; call CALLBACK with (DATA ERROR)."
+(defun exhub-gitee-dashboard--fetch-diff-async (ref subject callback &optional purpose)
+  "Fetch the diff of REF/SUBJECT; call CALLBACK with (DATA ERROR).
+PURPOSE, when non-empty, is the review focus the backend filters by."
   (exhub-gitee-dashboard--request-async
-   "/gitee/diff" (exhub-gitee-dashboard--diff-params ref subject) callback))
+   "/gitee/diff" (exhub-gitee-dashboard--diff-params ref subject purpose) callback))
 
 (provide 'exhub-gitee-dashboard-fetch)
 

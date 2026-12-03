@@ -25,7 +25,10 @@ defmodule Exhub.Router do
   - `GET /llms` - Curated LLM model catalog (default model + model names)
   - `GET /gitee/dashboard` - Gitee Enterprise dashboard payload (concurrent fetch)
   - `GET /gitee/detail` - One Gitee pull request / issue plus its timeline
-  - `GET /gitee/diff` - The unified diff of one Gitee pull request
+  - `GET /gitee/diff` - The unified diff of one Gitee pull request, optionally
+    filtered to the hunks relevant to a review `purpose`
+  - `POST /diff/filter` - Filter an arbitrary unified diff to the hunks relevant
+    to a review `purpose` (used by normal Magit diff buffers)
   - `GET /gitee/program` - One Gitee program plus its repositories
   - `POST /v1/messages` - Anthropic-compatible messages endpoint
   - `POST /v1/messages/count_tokens` - Token counting endpoint
@@ -126,6 +129,36 @@ defmodule Exhub.Router do
   end
 
   # ============================================================================
+  # Unified Diff Purpose Filter (exhub-diff-filter.el)
+  # ============================================================================
+
+  post "/diff/filter" do
+    body = conn.body_params
+    diff = body["diff"]
+    purpose = body["purpose"]
+    model = body["model"]
+
+    cond do
+      not is_binary(diff) or String.trim(diff) == "" ->
+        json_response(conn, 400, %{error: "`diff` must be a non-empty string"})
+
+      not is_binary(purpose) or String.trim(purpose) == "" ->
+        json_response(conn, 400, %{error: "`purpose` must be a non-empty string"})
+
+      true ->
+        opts =
+          if is_binary(model) and String.trim(model) != "",
+            do: [model: String.trim(model)],
+            else: []
+
+        case Exhub.DiffFilter.filter(diff, purpose, opts) do
+          {:ok, payload} -> json_response(conn, 200, payload)
+          other -> json_response(conn, 400, %{error: inspect(other)})
+        end
+    end
+  end
+
+  # ============================================================================
   # Gitee Enterprise Dashboard (exhub-gitee-dashboard.el)
   # ============================================================================
 
@@ -169,7 +202,10 @@ defmodule Exhub.Router do
 
     # Both are interpolated into the Gitee URL path, so only digits.
     if is_binary(ref) and ref =~ ~r/\A\d+\z/ and is_binary(subject) and subject =~ ~r/\A\d+\z/ do
-      opts = [enterprise_id: Helpers.parse_int(conn.params["enterprise_id"], 1)]
+      opts = [
+        enterprise_id: Helpers.parse_int(conn.params["enterprise_id"], 1),
+        purpose: conn.params["purpose"]
+      ]
 
       case Exhub.Gitee.Dashboard.diff(ref, subject, opts) do
         {:ok, payload} -> gitee_json(conn, 200, payload)
@@ -1458,6 +1494,12 @@ defmodule Exhub.Router do
   # ============================================================================
   # Private Functions - Toonflow UI helpers
   # ============================================================================
+
+  defp json_response(conn, status, payload) do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(status, Jason.encode!(payload))
+  end
 
   defp gitee_json(conn, status, payload) do
     conn

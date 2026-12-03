@@ -19,7 +19,9 @@ defmodule Exhub.Gitee.Dashboard do
       `project_items` lists of the programs / repositories sections
     * detail — `kind`, `ref`, `generated_at`, `detail`, `timeline`,
       `timeline_total`
-    * diff — `ref`, `diff`, `generated_at`
+    * diff — `ref`, `diff`, `generated_at`, plus a `filter` stats map when a
+      review purpose is supplied (`Exhub.DiffFilter` keeps only the hunks
+      relevant to it)
     * program — `program`, `projects`, `projects_total`, `issues`,
       `issues_total`, `generated_at`, `errors`
 
@@ -46,7 +48,8 @@ defmodule Exhub.Gitee.Dashboard do
           program_limit: pos_integer(),
           project_limit: pos_integer(),
           issue_limit: pos_integer(),
-          notes: pos_integer()
+          notes: pos_integer(),
+          purpose: String.t()
         ]
 
   @doc """
@@ -157,11 +160,15 @@ defmodule Exhub.Gitee.Dashboard do
   `ref` is the pull request iid and `subject` its numeric project id: the diff
   endpoint is keyed by both, and Gitee only matches an iid when `pr_qt=iid` is
   passed — without it the pull request is reported as not found.  Options:
-  `:enterprise_id` (default 1).
+  `:enterprise_id` (default 1) and `:purpose`.  When `:purpose` is a non-blank
+  review focus, `Exhub.DiffFilter` keeps only the hunks relevant to it
+  and the payload carries the pass's `"filter"` stats; without it the diff is
+  returned untouched.
   """
   @spec diff(String.t(), String.t(), opts()) :: {:ok, map()} | {:error, term()}
   def diff(ref, subject, opts \\ []) when is_binary(ref) and is_binary(subject) do
     ent_id = Keyword.get(opts, :enterprise_id, 1)
+    purpose = normalize_purpose(Keyword.get(opts, :purpose))
 
     with {:ok, client} <- client() do
       results =
@@ -170,8 +177,12 @@ defmodule Exhub.Gitee.Dashboard do
         )
 
       case fatal(results, [:diff]) do
-        nil -> {:ok, shape_diff(ref, results[:diff])}
-        failure -> {:error, failure}
+        nil ->
+          {filtered, filter} = maybe_filter(diff_text(results[:diff]), purpose, opts)
+          {:ok, shape_diff(ref, filtered, filter)}
+
+        failure ->
+          {:error, failure}
       end
     end
   end
@@ -320,15 +331,19 @@ defmodule Exhub.Gitee.Dashboard do
   Builds the diff payload from the fetched BODY of pull request REF.
 
   The text may span tens of thousands of lines; the elisp truncates it for
-  display, the payload stays faithful.  Exposed for tests.
+  display, the payload stays faithful.  FILTER is the `Exhub.DiffFilter`
+  stats map when a review purpose was supplied, and is omitted otherwise.
+  Exposed for tests.
   """
-  @spec shape_diff(String.t(), term()) :: map()
-  def shape_diff(ref, body) do
-    %{
+  @spec shape_diff(String.t(), term(), map() | nil) :: map()
+  def shape_diff(ref, body, filter \\ nil) do
+    payload = %{
       "ref" => to_string(ref),
       "diff" => diff_text(body),
       "generated_at" => timestamp()
     }
+
+    if filter, do: Map.put(payload, "filter", filter), else: payload
   end
 
   @doc "Human-readable description of a `dashboard/1`, `detail/4` or `diff/3` error."
@@ -343,6 +358,31 @@ defmodule Exhub.Gitee.Dashboard do
   def error_message({:transport, message}), do: "cannot reach the Gitee API: #{message}"
   def error_message({:task, reason}), do: "request crashed: #{inspect(reason)}"
   def error_message(other), do: inspect(other)
+
+  # A blank purpose means the caller did not ask for filtering: keep the diff
+  # untouched and omit the stats map. A filter failure is fail-open too: the
+  # raw diff is returned with the reason recorded.
+  defp maybe_filter(diff, "", _opts), do: {diff, nil}
+
+  defp maybe_filter(diff, purpose, opts) do
+    case Exhub.DiffFilter.filter(diff, purpose, opts) do
+      {:ok, %{"diff" => filtered, "filter" => stats}} ->
+        {filtered, stats}
+
+      other ->
+        {diff,
+         %{
+           "enabled" => true,
+           "applied" => false,
+           "purpose" => purpose,
+           "error" => inspect(other)
+         }}
+    end
+  end
+
+  defp normalize_purpose(nil), do: ""
+  defp normalize_purpose(purpose) when is_binary(purpose), do: String.trim(purpose)
+  defp normalize_purpose(purpose), do: purpose |> to_string() |> String.trim()
 
   # ── Request plumbing ──────────────────────────────────────────────────────
 

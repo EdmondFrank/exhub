@@ -135,7 +135,11 @@ and accepts `:model`, `:compact`, and `:api_key` options. The MCP Hub uses it to
 filter `retrieve_tools` candidates and the Brain server to filter
 `brain_search_vault` results (see [`docs/modules/mcp-hub.md`](mcp-hub.md) →
 *Smart Decide relevance filtering* and [`docs/modules/brain.md`](brain.md) →
-*Relevance filtering*). The Desktop shell tools use it to decide whether a failed
+*Relevance filtering*). The Gitee dashboard's pull-request diff buffer and the
+general `exhub-diff-filter` command for normal Magit diff buffers (via
+`POST /diff/filter`) use it through `Exhub.DiffFilter`: `f` sends a
+user-supplied review focus with the diff and keeps only the hunks judged
+relevant (opt-in, fail-open, capped by `max_hunks`). The Desktop shell tools use it to decide whether a failed
 outbound command should be retried through a proxy
 (`Exhub.MCP.Desktop.ProxyEnv`), and `web_fetch` reuses that same call and verdict
 cache for its own egress through `Exhub.MCP.WebTools.Proxy`.
