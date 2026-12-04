@@ -137,6 +137,7 @@ defmodule Exhub.LLMModels do
   # route. The capitalised ids (`MiniMax-M3.1-Flash`, listed in
   # @giteeai_models) stay billed through the Gitee AI pool.
   @minimax_models [
+    "minimax-m4",
     "minimax-m3.1-flash",
     "minimax-m3",
     "minimax-m2.7",

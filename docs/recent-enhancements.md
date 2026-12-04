@@ -1,5 +1,18 @@
 # Recent Enhancements
 
+## Router — MiniMax M4
+
+- **Feature**: added MiniMax M4 (2.74T total / 66B active parameters, 1M-token context, native multimodal) to the direct MiniMax open-platform route (`https://api.minimax.cn/v1`).
+- **Routing**: `minimax-m4` is a member of `@minimax_models`, so `provider_for_model/1` selects `:minimaxi`, `/llms` discovery and `known_model?/1` include it, and `get_anthropic_target/1` resolves it to the MiniMax Anthropic-compatible endpoint.
+- **Upstream id**: `@minimax_model_aliases` rewrites `minimax-m4` → `MiniMax-M4` before forwarding (the proxy applies `resolve_model_alias/1` on the base model).
+- **Modified Files**:
+  - `lib/exhub/llm_models.ex` — `minimax-m4` in `minimax_models/0`
+  - `lib/exhub/router/config.ex` — `minimax-m4` alias + doctest
+  - `priv/llm_models.default.json` — mirror synced
+  - `test/exhub/llm_models_test.exs`, `test/exhub/router/config_test.exs` — coverage
+
+---
+
 ## Brain — Agent-Friendly Search Bounds + `brain_read_note`
 
 - **Feature**: `brain_search_vault` responses are now bounded and self-describing. New params `limit` (final notes; default policy `top_n`, else 8), `snippets_per_note` (matching lines shown per note, default 3), and `format` (`"text"` default, `"json"`, `"toon"`). The response reports the untruncated pool (`total_candidates`), `selected`, `returned` and `truncated`, and text output says `Showing X of Y ranked note(s)` plus `… +N more match(es)` per note. Previously a single search could return 59–104 KB of matching lines.

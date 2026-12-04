@@ -88,6 +88,7 @@ defmodule Exhub.Router.Config do
   # are lowercase, so the proxy rewrites them before forwarding. See
   # `resolve_model_alias/1`.
   @minimax_model_aliases %{
+    "minimax-m4" => "MiniMax-M4",
     "minimax-m3.1-flash" => "MiniMax-M3.1-Flash",
     "minimax-m3" => "MiniMax-M3",
     "minimax-m2.7" => "MiniMax-M2.7"
@@ -491,6 +492,9 @@ defmodule Exhub.Router.Config do
 
       iex> Exhub.Router.Config.resolve_model_alias("deepseek-v3")
       "deepseek-v3"
+
+      iex> Exhub.Router.Config.resolve_model_alias("minimax-m4")
+      "MiniMax-M4"
 
       iex> Exhub.Router.Config.resolve_model_alias("minimax-m3.1-flash")
       "MiniMax-M3.1-Flash"

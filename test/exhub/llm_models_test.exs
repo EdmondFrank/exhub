@@ -43,6 +43,13 @@ defmodule Exhub.LLMModelsTest do
       assert LLMModels.model_provider("minimax-m3") == :minimaxi
     end
 
+    test "lists MiniMax M4 under the direct MiniMax provider" do
+      assert "minimax-m4" in LLMModels.minimax_models()
+      assert LLMModels.model_provider("minimax-m4") == :minimaxi
+      assert LLMModels.get_model_target("minimax-m4") == "https://api.minimax.cn/v1"
+      assert LLMModels.known_model?("minimax-m4")
+    end
+
     test "points the provider at the MiniMax open platform" do
       assert LLMModels.provider_url(:minimaxi) == "https://api.minimax.cn/v1"
       assert LLMModels.get_model_target("minimax-m3") == "https://api.minimax.cn/v1"

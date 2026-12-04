@@ -404,8 +404,8 @@ defmodule Exhub.Router.ConfigTest do
       :ok
     end
 
-    test "routes the M3 family to the MiniMax CN endpoint" do
-      for model <- ["minimax-m3.1-flash", "minimax-m3"] do
+    test "routes the M4 and M3 families to the MiniMax CN endpoint" do
+      for model <- ["minimax-m4", "minimax-m3.1-flash", "minimax-m3"] do
         assert Config.provider_for_model(model) == :minimaxi
         assert Config.get_model_target(model) == "https://api.minimax.cn/v1"
       end
@@ -439,6 +439,7 @@ defmodule Exhub.Router.ConfigTest do
     end
 
     test "resolves MiniMax upstream model ids" do
+      assert Config.resolve_model_alias("minimax-m4") == "MiniMax-M4"
       assert Config.resolve_model_alias("minimax-m3.1-flash") == "MiniMax-M3.1-Flash"
       assert Config.resolve_model_alias("minimax-m3") == "MiniMax-M3"
     end
