@@ -34,6 +34,16 @@ defmodule Exhub.SocketHandlerTest do
     :ok
   end
 
+  test "init raises Cowboy's inbound frame limit above its 1 MB default" do
+    # The regression: a single Emacs frame (e.g. blink-search's base64 current
+    # buffer) can exceed Cowboy's 1 MB default, which kills the whole
+    # connection with `{:error, :badsize}`.
+    assert {:cowboy_websocket, :req, :state, %{max_frame_size: max_frame_size}} =
+             Exhub.SocketHandler.init(:req, :state)
+
+    assert max_frame_size > 1_000_000
+  end
+
   test "websocket_handle does not block on a slow response handler" do
     Application.put_env(:exhub, :response_handler, SlowHandler)
 

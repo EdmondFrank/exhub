@@ -2,8 +2,18 @@ defmodule Exhub.SocketHandler do
   @behaviour :cowboy_websocket
   require Logger
 
+  # Cowboy's default inbound frame limit is 1 MB (`MAX_FRAME_SIZE_DEFAULT`),
+  # and exceeding it is fatal for the connection: the handler terminates with
+  # `{:error, :badsize}` and Cowboy answers close code 1009. One Emacs message
+  # can be far larger than that — `blink-search` pushes the whole current
+  # buffer base64-encoded (`init_current_buffer`), and tool responses travel as
+  # a single `emacs_response` frame — so the limit has to fit a big buffer
+  # rather than a chat message. 64 MiB covers a ~48 MB buffer after base64
+  # expansion and keeps the per-connection memory bounded.
+  @max_frame_size 64 * 1024 * 1024
+
   def init(req, state) do
-    {:cowboy_websocket, req, state}
+    {:cowboy_websocket, req, state, %{max_frame_size: @max_frame_size}}
   end
 
   def websocket_init(state) do

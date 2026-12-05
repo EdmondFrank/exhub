@@ -40,6 +40,12 @@
 (defvar exhub--ping-timer nil
   "Timer for sending ping messages to the WebSocket.")
 
+(defvar exhub--reconnect-timer nil
+  "Pending timer that reconnects the WebSocket after an unexpected close.")
+
+(defvar exhub--suppress-auto-reconnect nil
+  "Non-nil while an intentional close/reconnect owns the WebSocket.")
+
 (defvar exhub--elixir-process nil
   "Elixir process.")
 
@@ -68,6 +74,11 @@ This allows the server time to bind the port and initialize."
   "Maximum number of connection attempts when starting the WebSocket."
   :type 'integer)
 
+(defcustom exhub-reconnect-delay 2
+  "Seconds to wait before reconnecting after an unexpected WebSocket close.
+Set to nil to leave the connection down until `exhub-restart-websocket'."
+  :type '(choice (const :tag "Disabled" nil) integer))
+
 (defun exhub-start ()
   "Start webserver connection to Exhub (Elixir WS server)."
   (interactive)
@@ -89,7 +100,8 @@ This allows the server time to bind the port and initialize."
                           (message "Error evaluating WebSocket message: %s" err)))))
                    :on-close (lambda (_websocket)
                                (message "websocket closed")
-                               (exhub--stop-ping-timer))))
+                               (exhub--stop-ping-timer)
+                               (exhub--schedule-reconnect))))
             (setq success t)
             (exhub--start-ping-timer))  ; Start the ping timer
         (error
@@ -101,13 +113,32 @@ This allows the server time to bind the port and initialize."
     (unless success
       (message "Failed to connect to Exhub after %d attempts" max-retries))))
 
+(defun exhub--schedule-reconnect ()
+  "Reconnect the WebSocket after `exhub-reconnect-delay' if it closed unexpectedly.
+
+A close caused by an intentional shutdown (the graceful-restart flow or
+`exhub-restart-websocket') is ignored via `exhub--suppress-auto-reconnect',
+and a pending timer is reused so repeated close callbacks cannot stack."
+  (unless (or exhub--suppress-auto-reconnect
+              (null exhub-reconnect-delay)
+              exhub--reconnect-timer)
+    (setq exhub--reconnect-timer
+          (run-at-time exhub-reconnect-delay nil
+                       (lambda ()
+                         (setq exhub--reconnect-timer nil)
+                         (unless (exhub-open-connection)
+                           (message "[Exhub] Reconnecting WebSocket after unexpected close...")
+                           (exhub-start)))))))
+
 (defun exhub-restart-websocket ()
   "Restart the websocket connection."
   (interactive)
   (when (exhub-open-connection)
+    (setq exhub--suppress-auto-reconnect t)
     (websocket-close exhub--websocket)
     (exhub--stop-ping-timer))  ; Stop the ping timer
-  (exhub-start))
+  (exhub-start)
+  (setq exhub--suppress-auto-reconnect nil))
 
 (defun exhub-send (payload)
   "Send a PAYLOAD message to the websocket."
@@ -348,6 +379,7 @@ the process."
                mode delay-ms reconnect-after)
       ;; Close the WebSocket now to avoid spurious close-error messages.
       (when (exhub-open-connection)
+        (setq exhub--suppress-auto-reconnect t)
         (websocket-close exhub--websocket)
         (exhub--stop-ping-timer))
       (let ((proc (start-process "exhub-graceful-restart" nil
@@ -357,6 +389,8 @@ the process."
          (lambda (_proc _event)
            (run-with-timer reconnect-after nil
                            (lambda ()
+                             ;; The restart flow now owns the reconnect attempt.
+                             (setq exhub--suppress-auto-reconnect nil)
                              ;; For hard restarts, revive the Emacs-owned OS process if needed.
                              (when (and (string= mode "hard")
                                         exhub--elixir-process
