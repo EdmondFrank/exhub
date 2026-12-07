@@ -139,12 +139,35 @@ MoArk answers `400 暂不支持该接口` ("interface not supported") on
 `MiniCPM5-2B`, `Qwen3-Coder-Flash`, `Kimi-K2.7-Code` and more — so there is no
 prompt/suffix FIM endpoint to call. The provider is therefore a **chat-style
 FIM provider** (`:style "chat"` in `exhub-fim-moark-options`, `:chat` on the
-Elixir side): `Exhub.Fim.Client` posts the language/tab comment and the
-before/after-cursor context to the OpenAI-compatible
-`/v1/chat/completions` endpoint as two messages, with
-`chat_template_kwargs.enable_thinking: false` (otherwise the model emits only
-its `reasoning` and never reaches `content`) and a system prompt that asks for
-raw code only, no fences or tool calls.
+Elixir side): `Exhub.Fim.Client` posts the cursor context to the
+OpenAI-compatible `/v1/chat/completions` endpoint.
+
+The prompt is built as a **prefilled assistant turn**, which is the only shape
+MiniCPM5-2B completes usefully:
+
+- `system` — "you are a code completion engine, continue the assistant
+  message, output only the inserted text".
+- `user` — the language/tab comment plus the text that follows the cursor
+  (`after-cursor`, first 800 chars).
+- `assistant` — the file up to the cursor (`before-cursor`, last 2000 chars,
+  truncated on a line boundary). Generation continues from the end of this
+  message.
+
+Two request fields make that work: `chat_template_kwargs.enable_thinking:
+false` (otherwise the model emits only `reasoning` and never reaches
+`content`) and `chat_template_kwargs.add_generation_prompt: false`. The latter
+is essential: with the default (`true`) the template closes the assistant turn,
+so the model starts a *new* turn and rewrites (or echoes) the surrounding code
+— the source of the earlier meaningless suggestions. `max_tokens: 96` keeps a
+candidate short.
+
+Replies are cleaned up by `Exhub.Fim.Client.sanitize_completion/2` before they
+reach Emacs: tool calls, markdown fences and prompt artefacts are dropped, the
+longest suffix of the prefill that the model restarted is removed (so `… do` +
+`do\n …` becomes `\n …`), a leading newline/indentation is preserved and
+trailing whitespace is trimmed. Emacs' `exhub-fim--remove-spaces` only strips
+trailing whitespace for the same reason — trimming the leading newline would
+glue a continuation onto the current line.
 
 - API key: `Exhub.Fim.Client` resolves it from `:exhub, :giteeai_api_key`
   (SecretVault `gitee_api_key`), then `Application.get_env(:exhub,

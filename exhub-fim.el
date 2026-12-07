@@ -1036,16 +1036,16 @@ would drop its text properties, which is how a word candidate keeps its
             (list item))))
 
 (defun exhub-fim--remove-spaces (items)
-  "Remove trailing and leading spaces in each item in ITEMS."
-  ;; Emacs use \\` and \\' to match the beginning/end of the string,
-  ;; ^ and $ are used to match bol or eol
-  (setq items (mapcar (lambda (x)
-                        (if (or (equal x "")
-                                (string-match "\\`[\s\t\n]+\\'" x))
-                            nil
-                          (string-trim x)))
-                      items)
-        items (seq-filter #'identity items)))
+  "Trim trailing whitespace of each item in ITEMS.
+Leading whitespace is kept: a candidate that starts on a new line keeps its
+newline and indentation, otherwise accepting it would glue the text onto the
+current line.  Items that hold nothing but whitespace are dropped."
+  (seq-filter #'identity
+              (mapcar (lambda (x)
+                        (when (and (stringp x) (not (string-blank-p x)))
+                          ;; Emacs uses \\' to match the end of the string.
+                          (replace-regexp-in-string "[ \t\n]+\\'" "" x)))
+                      items)))
 
 (defun exhub-fim--get-context ()
   "Get the context for exhub-fim completion."

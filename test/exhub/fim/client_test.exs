@@ -197,7 +197,7 @@ defmodule Exhub.Fim.ClientTest do
   end
 
   describe "request_body/2" do
-    test "chat providers send the cursor context as messages" do
+    test "chat providers continue a prefilled assistant turn" do
       context = %{
         "language-and-tab" => "# language: python",
         "before-cursor" => "def add(a, b):\n    ",
@@ -208,18 +208,52 @@ defmodule Exhub.Fim.ClientTest do
 
       assert body["model"] == "MiniCPM5-2B"
       assert body["stream"] == true
-      assert body["chat_template_kwargs"] == %{"enable_thinking" => false}
+      assert body["max_tokens"] == 96
 
-      assert [system, user] = body["messages"]
+      # `add_generation_prompt: false` is what makes the model continue the
+      # assistant prefill instead of rewriting it as a new turn.
+      assert body["chat_template_kwargs"] == %{
+               "enable_thinking" => false,
+               "add_generation_prompt" => false
+             }
+
+      assert [system, user, assistant] = body["messages"]
       assert system["role"] == "system"
       assert system["content"] =~ "code completion"
+
       assert user["role"] == "user"
       assert user["content"] =~ "# language: python"
-      assert user["content"] =~ "<contextBeforeCursor>"
-      assert user["content"] =~ "def add(a, b):"
-      assert user["content"] =~ "<cursorPosition>"
       assert user["content"] =~ "return a + b"
+      refute user["content"] =~ "<contextBeforeCursor>"
+
+      assert assistant["role"] == "assistant"
+      assert assistant["content"] == "def add(a, b):\n    "
       refute Map.has_key?(body, "suffix")
+    end
+
+    test "chat prefill falls back to the language comment on an empty buffer" do
+      context = %{
+        "language-and-tab" => "# language: elixir",
+        "before-cursor" => "",
+        "after-cursor" => ""
+      }
+
+      body = Client.request_body(Client.provider_config("moark"), context)
+      assert [_system, _user, assistant] = body["messages"]
+      assert assistant["content"] == "# language: elixir"
+    end
+
+    test "chat prefill keeps the recent lines of a long file" do
+      before_cursor = String.duplicate("this line is filler\n", 200) <> "    last_line"
+      context = %{"before-cursor" => before_cursor, "after-cursor" => ""}
+
+      body = Client.request_body(Client.provider_config("moark"), context)
+      assert [_system, _user, assistant] = body["messages"]
+
+      assert String.ends_with?(assistant["content"], "    last_line")
+      # Truncation happens on a line boundary, never mid-line.
+      assert String.starts_with?(assistant["content"], "this line is filler\n")
+      assert byte_size(assistant["content"]) <= 2_000
     end
 
     test "completion providers keep the prompt/suffix body" do
@@ -231,6 +265,53 @@ defmodule Exhub.Fim.ClientTest do
       assert body["suffix"] == "y"
       assert body["stream"] == true
       refute Map.has_key?(body, "messages")
+    end
+  end
+
+  describe "sanitize_completion/2" do
+    test "keeps a leading newline and indentation" do
+      # Accepting this must start a new, indented line instead of gluing the
+      # text onto the current one.
+      assert Client.sanitize_completion("\n        before_cursor,  \n", %{}) ==
+               "\n        before_cursor,"
+    end
+
+    test "removes the text repeated from the prefill" do
+      context = %{"before-cursor" => "  def init(_opts) do"}
+      assert Client.sanitize_completion("do\n  {:ok, %{}}", context) == "\n  {:ok, %{}}"
+    end
+
+    test "removes a repeat of the last word even when indented or on a new line" do
+      context = %{"before-cursor" => "def handle_info(msg, state) do"}
+
+      assert Client.sanitize_completion("  do\n  {:noreply, state}", context) ==
+               "\n  {:noreply, state}"
+
+      assert Client.sanitize_completion("\n  do\n  {:noreply, state}", context) ==
+               "\n  {:noreply, state}"
+    end
+
+    test "keeps words that merely start with the repeated text" do
+      context = %{"before-cursor" => "  defp f do"}
+
+      assert Client.sanitize_completion("  doing_work()", context) == "  doing_work()"
+    end
+
+    test "drops markdown fences and prompt artefacts" do
+      text = "```elixir\n<contextAfterCursor>\n  :ok\n```"
+
+      assert Client.sanitize_completion(text, %{}) == "  :ok"
+      assert Client.sanitize_completion("<contextAfterCursor>", %{}) == ""
+    end
+
+    test "drops tool calls" do
+      assert Client.sanitize_completion(~s(<function name="code_editor">), %{}) == ""
+    end
+
+    test "handles empty and non-binary input" do
+      assert Client.sanitize_completion("", %{}) == ""
+      assert Client.sanitize_completion(nil, %{}) == ""
+      assert Client.sanitize_completion(%{}, %{}) == ""
     end
   end
 

@@ -7,10 +7,12 @@
 - **Provider styles**: `Exhub.Fim.Client` providers now carry `style` (`:completions` for the existing prompt/suffix FIM providers, `:chat` for MoArk); `request_body/2` builds the matching body and the SSE parser already handles `choices[0].delta.content`.
 - **Key**: resolved server-side from `:exhub, :giteeai_api_key` (SecretVault `gitee_api_key`), then `GITEEAI_API_KEY`; `exhub-fim--moark-available-p` treats a connected ExHub WebSocket as sufficient.
 - **Config**: `exhub-fim-moark-options` (model/endpoint/style) can override the defaults; `:style` accepts `"completions"` for a FIM endpoint that really does take `prompt`/`suffix`.
+- **Completion quality (prompt rework)**: the chat prompt is now a **prefilled assistant turn** — `system` (code completion engine), `user` (language comment plus the text after the cursor), `assistant` (the file up to the cursor, last 2000 chars on a line boundary) — with `chat_template_kwargs.add_generation_prompt: false`. That flag is the fix for the meaningless suggestions: with the default `true` the template closes the assistant turn, so MiniCPM5-2B started a new turn and rewrote or echoed the surrounding code, including the old `<contextAfterCursor>` markers (which no longer appear in the prompt). `max_tokens: 96` keeps candidates short.
+- **Completion cleanup**: `Exhub.Fim.Client.sanitize_completion/2` drops tool calls, markdown fences and prompt artefacts, strips the longest prefill suffix the model restarted (`… do` + `do\n …` becomes `\n …`), keeps leading newlines/indentation and trims trailing whitespace. `exhub-fim--remove-spaces` now preserves leading whitespace for the same reason: `string-trim` used to strip a candidate's leading newline, gluing continuations onto the current line.
 - **Modified Files**:
-  - `lib/exhub/fim/client.ex` — `moark` provider, `style`, `request_body/2`, chat prompt
-  - `exhub-fim.el` — `exhub-fim-moark-options`, `-available-p`, `-complete`, default provider, configure-provider entry
-  - `test/exhub/fim/client_test.exs` — defaults, style, key resolution, body shape, reasoning-only chunk
+  - `lib/exhub/fim/client.ex` — `moark` provider, `style`, `request_body/2`, prefilled chat prompt, `sanitize_completion/2`
+  - `exhub-fim.el` — `exhub-fim-moark-options`, `-available-p`, `-complete`, default provider, configure-provider entry, leading-whitespace-preserving normalisation
+  - `test/exhub/fim/client_test.exs` — defaults, style, key resolution, body shape, prefill truncation, cleanup, reasoning-only chunk
   - `docs/modules/fim.md` — MoArk section
 
 ---

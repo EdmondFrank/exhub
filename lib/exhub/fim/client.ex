@@ -155,35 +155,176 @@ defmodule Exhub.Fim.Client do
   end
 
   @chat_system_prompt """
-  You are the backend of an AI-powered code completion engine. Continue the
-  user's code at <cursorPosition>. Reply with ONLY the raw code to insert at
-  the cursor: no explanations, no markdown fences, no tool calls, and no
-  repetition of the code already around the cursor. Preserve the existing
-  whitespace and indentation.
+  You are a code completion engine. The assistant message holds the file up \
+  to the cursor. Continue it with exactly the text that belongs at the cursor: \
+  no explanations, no markdown fences, and no repetition of text already \
+  present.
   """
 
+  # How much of each side of the cursor is sent. The prefill (see
+  # `chat_messages/1`) is what the model continues from, so the lines right
+  # before the cursor matter most; the tail of a long file is dropped.
+  @chat_max_before 2_000
+  @chat_max_after 800
+
+  # Chat models normally get `add_generation_prompt: true`, which closes the
+  # trailing assistant message and opens a *new* turn: MiniCPM5-2B then
+  # rewrites the code in front of the cursor instead of continuing it (that is
+  # where the meaningless suggestions came from). Setting it to false leaves
+  # the assistant message open, so generation resumes exactly at the cursor.
   defp chat_body(config, context) do
     %{
       "model" => config.model,
-      "messages" => [
-        %{"role" => "system", "content" => @chat_system_prompt},
-        %{"role" => "user", "content" => chat_user_prompt(context)}
-      ],
+      "messages" => chat_messages(context),
       "stream" => true,
       "temperature" => 0.2,
-      "chat_template_kwargs" => %{"enable_thinking" => false}
+      "max_tokens" => 96,
+      "chat_template_kwargs" => %{
+        "enable_thinking" => false,
+        "add_generation_prompt" => false
+      }
     }
   end
 
-  defp chat_user_prompt(context) do
+  # The cursor context is expressed as a prefilled assistant turn: `before-cursor`
+  # is the text the model continues, while `after-cursor` travels in the user
+  # message so the model knows what follows the insertion point.
+  defp chat_messages(context) do
+    before_cursor = context |> field("before-cursor") |> take_last(@chat_max_before)
+    after_cursor = context |> field("after-cursor") |> take_first(@chat_max_after)
+
+    # An empty prefill (a brand-new buffer) gives the model nothing to
+    # continue; the language comment is the next best anchor.
+    prefill =
+      if String.trim(before_cursor) == "" do
+        field(context, "language-and-tab")
+      else
+        before_cursor
+      end
+
+    [
+      %{"role" => "system", "content" => @chat_system_prompt},
+      %{"role" => "user", "content" => chat_user_prompt(context, after_cursor)},
+      %{"role" => "assistant", "content" => prefill}
+    ]
+  end
+
+  defp chat_user_prompt(context, after_cursor) do
     """
-    #{Map.get(context || %{}, "language-and-tab", "")}
-    <contextBeforeCursor>
-    #{Map.get(context || %{}, "before-cursor", "")}<cursorPosition>
-    <contextAfterCursor>
-    #{Map.get(context || %{}, "after-cursor", "")}
+    #{field(context, "language-and-tab")}
+
+    The file continues after the cursor with:
+    #{after_cursor}
+
+    Insert the text that belongs at the cursor, continuing the assistant message exactly where it ends.
     """
   end
+
+  @doc """
+  Cleans up a raw chat-style completion so it can be inserted at the cursor.
+
+  Drops tool calls, markdown fences and prompt artefacts, removes text the
+  model repeated from the prefill (so a trailing `do` is not emitted twice),
+  keeps a leading newline/indentation intact, and trims trailing whitespace.
+  """
+  def sanitize_completion(text, context \\ %{})
+
+  def sanitize_completion(text, context) when is_binary(text) do
+    context = context || %{}
+
+    text
+    |> drop_tool_call()
+    |> reject_lines(&artefact_line?/1)
+    |> strip_prefill_overlap(take_last(field(context, "before-cursor"), @chat_max_before))
+    |> trim_trailing_whitespace()
+  end
+
+  def sanitize_completion(_text, _context), do: ""
+
+  defp drop_tool_call(text) do
+    if String.contains?(text, "<function name=") or String.contains?(text, "<tool_call>") do
+      ""
+    else
+      text
+    end
+  end
+
+  defp reject_lines(text, fun) do
+    text
+    |> String.split("\n")
+    |> Enum.reject(fun)
+    |> Enum.join("\n")
+  end
+
+  defp artefact_line?(line) do
+    trimmed = String.trim(line)
+
+    String.starts_with?(trimmed, "```") or
+      String.starts_with?(trimmed, "<function name=") or
+      String.starts_with?(trimmed, "<tool_call>") or
+      String.starts_with?(trimmed, "<|") or
+      trimmed in ["<contextBeforeCursor>", "<contextAfterCursor>", "<cursorPosition>"] or
+      (String.starts_with?(trimmed, "Before the cursor:") and
+         String.ends_with?(trimmed, ":")) or
+      (String.starts_with?(trimmed, "After the cursor:") and String.ends_with?(trimmed, ":"))
+  end
+
+  # A prefill continuation sometimes restarts the last token(s) before the
+  # cursor. The longest suffix of the prefill that the completion re-emits as a
+  # prefix is dropped, so `… do` + `do\n  …` becomes `\n  …` again.
+  @overlap_max 60
+
+  defp strip_prefill_overlap(text, prefill) do
+    # The continuation often restarts the last word of the prefill on a new
+    # line, so the comparison ignores the reply's leading whitespace.
+    {lead, head} = text |> String.slice(0, 200) |> split_leading_whitespace()
+    tail = String.slice(prefill, -200, 200)
+    max = min(min(String.length(tail), String.length(head)), @overlap_max)
+
+    found =
+      if max >= 2 do
+        Enum.find(max..2//-1, fn len ->
+          candidate = String.slice(tail, -len, len)
+          rest = String.slice(head, len..-1//1) || ""
+
+          String.trim(candidate) != "" and String.starts_with?(head, candidate) and
+            not String.match?(rest, ~r/\A[A-Za-z0-9_]/)
+        end)
+      end
+
+    case found do
+      nil -> text
+      len -> String.slice(text, (lead + len)..-1//1) || ""
+    end
+  end
+
+  defp split_leading_whitespace(text) do
+    case Regex.run(~r/\A[ \t\n]+/, text) do
+      [ws] -> {String.length(ws), String.slice(text, String.length(ws)..-1//1)}
+      nil -> {0, text}
+    end
+  end
+
+  defp trim_trailing_whitespace(text), do: String.replace(text, ~r/[ \t\n]+\z/, "")
+
+  defp field(context, key), do: Map.get(context || %{}, key, "") || ""
+
+  # Long files are truncated on line boundaries, so the prefill never starts
+  # mid-line (which the model reads as broken code).
+  defp take_last(text, max_chars) when byte_size(text) <= max_chars, do: text
+
+  defp take_last(text, max_chars) do
+    chunk = String.slice(text, -max_chars..-1//1)
+
+    # Drop the first (possibly partial) line of the chunk.
+    case String.split(chunk, "\n", parts: 2) do
+      [_partial, rest] -> rest
+      [only] -> only
+    end
+  end
+
+  defp take_first(text, max_chars) when byte_size(text) <= max_chars, do: text
+  defp take_first(text, max_chars), do: String.slice(text, 0, max_chars)
 
   defp do_request(config, context) do
     body = Jason.encode!(request_body(config, context))
@@ -203,7 +344,14 @@ defmodule Exhub.Fim.Client do
     case HTTPoison.post(config.endpoint, body, headers, options) do
       {:ok, %HTTPoison.Response{status_code: status, body: resp_body}}
       when status in 200..299 ->
-        {:ok, parse_sse(resp_body)}
+        text = parse_sse(resp_body)
+
+        # Chat-style providers are prompted for free text, so the raw reply
+        # needs the same clean-up a user would apply by hand before it can be
+        # inserted at the cursor.
+        text = if config[:style] == :chat, do: sanitize_completion(text, context), else: text
+
+        {:ok, text}
 
       {:ok, %HTTPoison.Response{status_code: status, body: resp_body}} ->
         {:error, "HTTP #{status}: #{truncate_body(resp_body)}"}
