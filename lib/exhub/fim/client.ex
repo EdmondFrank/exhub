@@ -8,6 +8,14 @@ defmodule Exhub.Fim.Client do
   builds the standard FIM prompt/suffix pair, posts it to the provider, and
   decodes the streamed SSE response into the completion text.
 
+  Providers carry a `style`:
+
+    * `:completions` (default) — post `prompt`/`suffix` to a FIM endpoint.
+    * `:chat` — post the cursor context as chat messages to an
+      OpenAI-compatible `/chat/completions` endpoint. MoArk's `MiniCPM5-2B`
+      uses this: MoArk answers `400 暂不支持该接口` on `/v1/completions` for
+      every model, while its chat endpoint works.
+
   The response format mirrors what the original Emacs client consumed:
   `data: {…}` lines whose JSON carries `choices[0].text` (DeepSeek-style) or
   `choices[0].delta.content` (Codestral's chat-shaped chunks).
@@ -39,6 +47,17 @@ defmodule Exhub.Fim.Client do
       llms_key: nil,
       app_env_key: :deepseek_api_key,
       api_key_env: "DEEPSEEK_API_KEY"
+    },
+    "moark" => %{
+      # MoArk has no working `/v1/completions`, so this provider completes
+      # through the OpenAI-compatible chat endpoint with thinking disabled.
+      endpoint: "https://api.moark.com/v1/chat/completions",
+      model: "MiniCPM5-2B",
+      style: :chat,
+      # Shares the Gitee AI / MoArk token from SecretVault.
+      llms_key: nil,
+      app_env_key: :giteeai_api_key,
+      api_key_env: "GITEEAI_API_KEY"
     }
   }
 
@@ -56,7 +75,8 @@ defmodule Exhub.Fim.Client do
       endpoint: string_or(Map.get(opts, "endpoint"), defaults[:endpoint]),
       model: string_or(Map.get(opts, "model"), defaults[:model]),
       api_key: resolve_api_key(Map.get(opts, "api_key"), defaults),
-      timeout_ms: positive_int(Map.get(opts, "timeout_ms"), @default_timeout_ms)
+      timeout_ms: positive_int(Map.get(opts, "timeout_ms"), @default_timeout_ms),
+      style: style_or(Map.get(opts, "style"), defaults[:style])
     }
   end
 
@@ -111,14 +131,62 @@ defmodule Exhub.Fim.Client do
     end
   end
 
+  @doc """
+  Builds the request body for CONFIG's provider style.
+
+  `:completions` providers get the FIM `prompt`/`suffix` pair; `:chat`
+  providers get the cursor context as two messages, with thinking disabled so
+  a small model answers with code instead of reasoning or a tool call.
+  """
+  def request_body(config, context) do
+    case config[:style] do
+      :chat -> chat_body(config, context)
+      _ -> completions_body(config, context)
+    end
+  end
+
+  defp completions_body(config, context) do
+    %{
+      "model" => config.model,
+      "prompt" => build_prompt(context),
+      "suffix" => build_suffix(context),
+      "stream" => true
+    }
+  end
+
+  @chat_system_prompt """
+  You are the backend of an AI-powered code completion engine. Continue the
+  user's code at <cursorPosition>. Reply with ONLY the raw code to insert at
+  the cursor: no explanations, no markdown fences, no tool calls, and no
+  repetition of the code already around the cursor. Preserve the existing
+  whitespace and indentation.
+  """
+
+  defp chat_body(config, context) do
+    %{
+      "model" => config.model,
+      "messages" => [
+        %{"role" => "system", "content" => @chat_system_prompt},
+        %{"role" => "user", "content" => chat_user_prompt(context)}
+      ],
+      "stream" => true,
+      "temperature" => 0.2,
+      "chat_template_kwargs" => %{"enable_thinking" => false}
+    }
+  end
+
+  defp chat_user_prompt(context) do
+    """
+    #{Map.get(context || %{}, "language-and-tab", "")}
+    <contextBeforeCursor>
+    #{Map.get(context || %{}, "before-cursor", "")}<cursorPosition>
+    <contextAfterCursor>
+    #{Map.get(context || %{}, "after-cursor", "")}
+    """
+  end
+
   defp do_request(config, context) do
-    body =
-      Jason.encode!(%{
-        "model" => config.model,
-        "prompt" => build_prompt(context),
-        "suffix" => build_suffix(context),
-        "stream" => true
-      })
+    body = Jason.encode!(request_body(config, context))
 
     headers = [
       {"Content-Type", "application/json"},
@@ -231,6 +299,12 @@ defmodule Exhub.Fim.Client do
   defp resolve_api_key("", _defaults), do: nil
   defp resolve_api_key(value, _defaults) when is_binary(value), do: value
   defp resolve_api_key(_, _defaults), do: nil
+
+  defp style_or(nil, default), do: default || :completions
+  defp style_or(value, _default) when value in [:chat, :completions], do: value
+  defp style_or("chat", _default), do: :chat
+  defp style_or("completions", _default), do: :completions
+  defp style_or(_, default), do: default || :completions
 
   defp string_or(nil, default), do: default
   defp string_or("", default), do: default

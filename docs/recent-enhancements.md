@@ -1,5 +1,20 @@
 # Recent Enhancements
 
+## FIM — MoArk MiniCPM5-2B Provider (new default)
+
+- **Feature**: new `moark` FIM provider, `MiniCPM5-2B` on MoArk (`https://api.moark.com/v1`), and it is now the default `exhub-fim-provider`.
+- **Constraint**: MoArk answers `400 暂不支持该接口` on `/v1/completions` for every model (verified with the production token for `MiniCPM5-2B`, `Qwen3-Coder-Flash`, `Kimi-K2.7-Code`, `DeepSeek-V4-Flash`), so the provider is chat-style: `Exhub.Fim.Client` posts the language/tab comment and before/after-cursor context as two messages to `/v1/chat/completions`, with `chat_template_kwargs.enable_thinking: false` (without it the model streams only `reasoning` and no `content`) and a system prompt asking for raw code only.
+- **Provider styles**: `Exhub.Fim.Client` providers now carry `style` (`:completions` for the existing prompt/suffix FIM providers, `:chat` for MoArk); `request_body/2` builds the matching body and the SSE parser already handles `choices[0].delta.content`.
+- **Key**: resolved server-side from `:exhub, :giteeai_api_key` (SecretVault `gitee_api_key`), then `GITEEAI_API_KEY`; `exhub-fim--moark-available-p` treats a connected ExHub WebSocket as sufficient.
+- **Config**: `exhub-fim-moark-options` (model/endpoint/style) can override the defaults; `:style` accepts `"completions"` for a FIM endpoint that really does take `prompt`/`suffix`.
+- **Modified Files**:
+  - `lib/exhub/fim/client.ex` — `moark` provider, `style`, `request_body/2`, chat prompt
+  - `exhub-fim.el` — `exhub-fim-moark-options`, `-available-p`, `-complete`, default provider, configure-provider entry
+  - `test/exhub/fim/client_test.exs` — defaults, style, key resolution, body shape, reasoning-only chunk
+  - `docs/modules/fim.md` — MoArk section
+
+---
+
 ## Router — MiniMax M4
 
 - **Feature**: added MiniMax M4 (2.74T total / 66B active parameters, 1M-token context, native multimodal) to the direct MiniMax open-platform route (`https://api.minimax.cn/v1`).

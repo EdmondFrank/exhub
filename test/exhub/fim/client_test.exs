@@ -72,6 +72,20 @@ defmodule Exhub.Fim.ClientTest do
       assert Client.parse_sse(body) == ~s(say "hi")
     end
 
+    test "ignores reasoning-only chat chunks (thinking disabled on MoArk)" do
+      body = """
+      data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}
+
+      data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning":"pondering"}}]}
+
+      data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"    return a + b"}}]}
+
+      data: [DONE]
+      """
+
+      assert Client.parse_sse(body) == "    return a + b"
+    end
+
     test "extracts choices[0].delta.content from Codestral chat chunks" do
       # Codestral's /fim/completions streams chat.completion.chunk objects, so
       # reading only choices[0].text silently produced "" (no suggestions).
@@ -102,6 +116,32 @@ defmodule Exhub.Fim.ClientTest do
       config = Client.provider_config("openai-fim-compatible")
       assert config.endpoint == "https://api.deepseek.com/beta/completions"
       assert config.model == "deepseek-chat"
+    end
+
+    test "moark defaults use the OpenAI-compatible chat endpoint" do
+      config = Client.provider_config("moark")
+      assert config.endpoint == "https://api.moark.com/v1/chat/completions"
+      assert config.model == "MiniCPM5-2B"
+      assert config.style == :chat
+      assert config.timeout_ms == 60_000
+    end
+
+    test "prompt/suffix providers default to the completions style" do
+      assert Client.provider_config("codestral").style == :completions
+      assert Client.provider_config("openai-fim-compatible").style == :completions
+    end
+
+    test "opts can switch a provider to the chat style" do
+      config = Client.provider_config("codestral", %{"style" => "chat"})
+      assert config.style == :chat
+    end
+
+    test "resolves the shared Gitee AI key for moark" do
+      previous = Application.get_env(:exhub, :giteeai_api_key)
+      Application.put_env(:exhub, :giteeai_api_key, "gitee-key")
+      on_exit(fn -> restore_app_env(:giteeai_api_key, previous) end)
+
+      assert Client.provider_config("moark").api_key == "gitee-key"
     end
 
     test "opts override defaults" do
@@ -153,6 +193,44 @@ defmodule Exhub.Fim.ClientTest do
       })
 
       assert Client.provider_config("codestral", %{"api_key" => "explicit"}).api_key == "explicit"
+    end
+  end
+
+  describe "request_body/2" do
+    test "chat providers send the cursor context as messages" do
+      context = %{
+        "language-and-tab" => "# language: python",
+        "before-cursor" => "def add(a, b):\n    ",
+        "after-cursor" => "\n    return a + b"
+      }
+
+      body = Client.request_body(Client.provider_config("moark"), context)
+
+      assert body["model"] == "MiniCPM5-2B"
+      assert body["stream"] == true
+      assert body["chat_template_kwargs"] == %{"enable_thinking" => false}
+
+      assert [system, user] = body["messages"]
+      assert system["role"] == "system"
+      assert system["content"] =~ "code completion"
+      assert user["role"] == "user"
+      assert user["content"] =~ "# language: python"
+      assert user["content"] =~ "<contextBeforeCursor>"
+      assert user["content"] =~ "def add(a, b):"
+      assert user["content"] =~ "<cursorPosition>"
+      assert user["content"] =~ "return a + b"
+      refute Map.has_key?(body, "suffix")
+    end
+
+    test "completion providers keep the prompt/suffix body" do
+      context = %{"before-cursor" => "x", "after-cursor" => "y"}
+
+      body = Client.request_body(Client.provider_config("codestral"), context)
+
+      assert body["prompt"] == "\nx"
+      assert body["suffix"] == "y"
+      assert body["stream"] == true
+      refute Map.has_key?(body, "messages")
     end
   end
 

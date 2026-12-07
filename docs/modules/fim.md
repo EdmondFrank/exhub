@@ -99,8 +99,8 @@ left out.
 
 ## Asynchronous Elixir Backend (FIM Providers)
 
-The `codestral` and `openai-fim-compatible` providers do **not** send HTTP
-requests from Emacs anymore. Instead they are routed through the ExHub
+The `moark`, `codestral` and `openai-fim-compatible` providers do **not** send
+HTTP requests from Emacs anymore. Instead they are routed through the ExHub
 WebSocket (like `blink-search-exhub`): Emacs sends a `["func", ["exhub-fim",
 "complete", …]]` command, `Exhub.Fim.Server` runs the completion requests
 concurrently on the Elixir side, and results are pushed back to Emacs as elisp
@@ -127,6 +127,37 @@ payloads evaluated over the WebSocket.
   and `choices[0].text` (DeepSeek-style FIM endpoints).
 - Cancellation: dismissing a suggestion (or cursor move) sends
   `["func", ["exhub-fim", "cancel", request-id]]`, killing in-flight tasks.
+
+### MoArk MiniCPM5-2B (default provider)
+
+`exhub-fim-provider` defaults to `moark`, which completes with
+`MiniCPM5-2B` on MoArk (`https://api.moark.com/v1`), the same platform the
+router's Gitee AI / MoArk routes use.
+
+MoArk answers `400 暂不支持该接口` ("interface not supported") on
+`/v1/completions` for every model — tested with the production token for
+`MiniCPM5-2B`, `Qwen3-Coder-Flash`, `Kimi-K2.7-Code` and more — so there is no
+prompt/suffix FIM endpoint to call. The provider is therefore a **chat-style
+FIM provider** (`:style "chat"` in `exhub-fim-moark-options`, `:chat` on the
+Elixir side): `Exhub.Fim.Client` posts the language/tab comment and the
+before/after-cursor context to the OpenAI-compatible
+`/v1/chat/completions` endpoint as two messages, with
+`chat_template_kwargs.enable_thinking: false` (otherwise the model emits only
+its `reasoning` and never reaches `content`) and a system prompt that asks for
+raw code only, no fences or tool calls.
+
+- API key: `Exhub.Fim.Client` resolves it from `:exhub, :giteeai_api_key`
+  (SecretVault `gitee_api_key`), then `Application.get_env(:exhub,
+  :giteeai_api_key)`, then the `GITEEAI_API_KEY` environment variable. Because
+  the key lives server-side, `exhub-fim--moark-available-p` treats a connected
+  ExHub WebSocket as sufficient.
+- Timeout/streaming: the Elixir backend's 60s timeout applies and streamed
+  `choices[0].delta.content` chunks are concatenated; `reasoning` chunks are
+  ignored.
+- Overrides: set `exhub-fim-moark-options`'s `:model` / `:end-point` (or pass
+  them per request) if a different MoArk model or a self-hosted endpoint is
+  wanted. A FIM endpoint that does accept `prompt`/`suffix` can be used by
+  setting `:style "completions"`.
 
 ## Using a Custom Gemini Proxy
 
