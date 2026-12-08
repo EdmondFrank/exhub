@@ -112,6 +112,28 @@ config :exhub, Exhub.Redaction,
 `github.com` is allowlisted because `git@github.com` is a remote URL in code
 and diffs, not personal data; remove it if GitHub addresses matter to you.
 
+## Preview UI
+
+`http://127.0.0.1:9070/` — a local page that runs the real code path, so what it
+shows is what the proxy forwards (`Redaction.analyze/1` shares its match list
+with `redact/1`; the body panel calls `redact_body/1` directly).
+
+- **Text panel** — paste anything; each match is highlighted in place and listed
+  with its kind, original value, placeholder and byte offsets. The
+  `placeholders` / `boundary scrub` toggle switches between `[EMAIL_1]` and
+  `[REDACTED:abcd]` so both treatments can be compared.
+- **Request body panel** — paste a chat request; the redacted body is shown as
+  JSON, with `tool_calls` left verbatim.
+- **Config panel** — the effective `:exhub, Exhub.Redaction` settings and the
+  store's identity count.
+
+Served by `Exhub.Redaction.UiPlug` through `Exhub.Redaction.UiServer`, a
+separate loopback listener rather than an `Exhub.Router` route: the main router
+cannot be hot-reloaded while MCP SSE sessions hold its old code, so a route
+added there only appears after a VM restart. The listener binds `127.0.0.1`
+only — the page echoes back whatever is pasted into it. Disable with
+`ui_enabled: false`, move it with `ui_port`.
+
 ## Limits
 
 A text scanner, not a DLP engine or an OCR pipeline. It does not see PII inside

@@ -504,7 +504,13 @@ config :exhub, Exhub.Redaction,
   id: true,
   tokens: true,
   max_identity_entries: 1024,
-  drop_credentialed_image_urls: true
+  drop_credentialed_image_urls: true,
+  # Preview page on its own loopback listener: `http://127.0.0.1:9070/`.
+  # It runs the real `redact/1`/`redact_body/1` path, so what it shows is what
+  # the proxy forwards. Never bind it to 0.0.0.0 — the page echoes back whatever
+  # is pasted into it. Off ⇒ no listener is started.
+  ui_enabled: true,
+  ui_port: 9070
 
 # Network counterpart of the working-dir gate: after a failed outbound command,
 # `Exhub.MCP.Desktop.ProxyEnv` decides whether to retry it with HTTP(S) proxy

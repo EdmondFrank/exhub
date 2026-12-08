@@ -120,24 +120,37 @@ defmodule Exhub.Redaction do
   """
   @spec redact(term()) :: term()
   def redact(text) when is_binary(text) do
-    cond do
-      not enabled?() ->
-        text
-
-      not has_match?(text) ->
-        text
-
-      true ->
-        text
-        |> redact_tokens()
-        |> redact_emails()
-        |> redact_cards()
-        |> redact_phones()
-        |> redact_ids()
+    if enabled?() and has_match?(text) do
+      text
+      |> candidates()
+      |> then(&apply_matches(text, &1))
+    else
+      text
     end
   end
 
   def redact(other), do: other
+
+  @doc """
+  Redacts `text` and reports what changed, for previews and tests.
+
+  Returns `%{redacted: binary, matches: [%{kind: atom, start: integer,
+  end: integer, value: binary, key: binary, placeholder: binary}]}` with byte
+  offsets into the input, ordered as they appear. `redacted` is produced from
+  the same match list `redact/1` uses, so a preview cannot disagree with the
+  real forwarding path.
+  """
+  @spec analyze(term()) :: %{redacted: term(), matches: list()}
+  def analyze(text) when is_binary(text) do
+    matches = if enabled?() and has_match?(text), do: candidates(text), else: []
+
+    %{
+      redacted: apply_matches(text, matches),
+      matches: Enum.map(matches, &Map.put(&1, :placeholder, placeholder(&1.kind, &1.key)))
+    }
+  end
+
+  def analyze(other), do: %{redacted: other, matches: []}
 
   @doc """
   Redacts a decoded JSON request body (string-keyed map).
@@ -280,97 +293,143 @@ defmodule Exhub.Redaction do
   defp credential_query?(query) when is_binary(query), do: Regex.match?(@credential_query, query)
   defp credential_query?(_query), do: false
 
-  # --- Passes ---
+  # --- Detection ---
 
-  defp redact_tokens(text) do
-    if enabled_kind?(:tokens) do
-      text
-      |> scrub_key_values()
-      |> scrub_bearer()
-      |> scrub_prefix_tokens()
-    else
-      text
-    end
+  # Priority breaks ties when two detectors cover the same span: a token
+  # assignment (`api_key=alice@corp.com`) wins over the email inside it.
+  @priority %{TOKEN: 0, EMAIL: 1, CARD: 2, PHONE: 3, ID: 4}
+
+  defp candidates(text) do
+    [
+      if(enabled_kind?(:tokens), do: token_matches(text), else: []),
+      if(enabled_kind?(:email), do: email_matches(text), else: []),
+      if(enabled_kind?(:card), do: card_matches(text), else: []),
+      if(enabled_kind?(:phone), do: phone_matches(text), else: []),
+      if(enabled_kind?(:id), do: id_matches(text), else: [])
+    ]
+    |> List.flatten()
+    |> resolve()
   end
 
-  defp scrub_key_values(text) do
-    Regex.replace(@kv_re, text, fn full, key, sep, quote, value, closing ->
-      if secret_value?(value) do
-        key <> sep <> quote <> placeholder(:TOKEN, value) <> closing
-      else
-        full
+  defp token_matches(text) do
+    key_values =
+      for [_full, _key, _sep, _quote, {start, len}, _closing] <- scan(@kv_re, text),
+          value = binary_part(text, start, len),
+          secret_value?(value) do
+        new_match(:TOKEN, start, len, value, value)
       end
+
+    bearers =
+      for [_full, _keyword, _space, {start, len}] <- scan(@bearer_re, text),
+          value = binary_part(text, start, len) do
+        new_match(:TOKEN, start, len, value, value)
+      end
+
+    prefixed =
+      for [{start, len}] <- scan(@prefix_re, text) do
+        new_match(:TOKEN, start, len, binary_part(text, start, len), nil)
+      end
+
+    key_values ++ bearers ++ prefixed
+  end
+
+  defp email_matches(text) do
+    for [{start, len}] <- scan(@email_re, text),
+        value = binary_part(text, start, len),
+        not allowlisted_email?(value) do
+      new_match(:EMAIL, start, len, value, nil)
+    end
+  end
+
+  defp card_matches(text) do
+    for [{start, len}] <- scan(@card_re, text), into: [] do
+      {start, len} = trim_span(text, start, len)
+      value = binary_part(text, start, len)
+      digits = digits_only(value)
+
+      if String.length(digits) in 13..19 and luhn_valid?(digits) do
+        [new_match(:CARD, start, len, value, digits)]
+      else
+        []
+      end
+    end
+    |> List.flatten()
+  end
+
+  defp phone_matches(text) do
+    for [{start, len}] <- scan(@phone_re, text), into: [] do
+      {start, len} = trim_span(text, start, len)
+      value = binary_part(text, start, len)
+      digits = digits_only(value)
+
+      if String.length(digits) in 7..15 and String.match?(value, ~r/[^\d]/) and
+           not String.match?(value, ~r/\A\d{3}-\d{2}-\d{4}\z/) do
+        [new_match(:PHONE, start, len, value, digits)]
+      else
+        []
+      end
+    end
+    |> List.flatten()
+  end
+
+  defp id_matches(text) do
+    ssns =
+      for [{start, len}] <- scan(@ssn_re, text) do
+        new_match(:ID, start, len, binary_part(text, start, len), nil)
+      end
+
+    labelled =
+      for [_full, _label, _middle, {start, len}] <- scan(@labelled_id_re, text),
+          value = binary_part(text, start, len),
+          String.match?(value, ~r/\d/) do
+        new_match(:ID, start, len, value, value)
+      end
+
+    ssns ++ labelled
+  end
+
+  defp scan(regex, text), do: Regex.scan(regex, text, return: :index)
+
+  defp new_match(kind, start, len, value, key) do
+    %{kind: kind, start: start, end: start + len, value: value, key: key || value}
+  end
+
+  # The card/phone patterns may consume a trailing separator; the placeholder
+  # must not swallow it, or `4111 1111 1111 1111 expires` would lose the space.
+  defp trim_span(_text, start, len) when len <= 0, do: {start, len}
+
+  defp trim_span(text, start, len) do
+    if binary_part(text, start + len - 1, 1) in [" ", "-"] do
+      trim_span(text, start, len - 1)
+    else
+      {start, len}
+    end
+  end
+
+  # Leftmost first, then longest, then by detector priority; anything that
+  # overlaps an accepted match is dropped, so the spans stay disjoint.
+  defp resolve(matches) do
+    matches
+    |> Enum.sort_by(fn match -> {match.start, -match.end, Map.fetch!(@priority, match.kind)} end)
+    |> Enum.reduce([], fn match, kept ->
+      if Enum.any?(kept, &overlaps?(&1, match)), do: kept, else: [match | kept]
     end)
+    |> Enum.reverse()
   end
 
-  defp scrub_bearer(text) do
-    Regex.replace(@bearer_re, text, fn _full, keyword, space, token ->
-      keyword <> space <> placeholder(:TOKEN, token)
-    end)
-  end
+  defp overlaps?(a, b), do: a.start < b.end and b.start < a.end
 
-  defp scrub_prefix_tokens(text) do
-    Regex.replace(@prefix_re, text, fn token -> placeholder(:TOKEN, token) end)
-  end
+  defp apply_matches(text, []), do: text
 
-  defp redact_emails(text) do
-    if enabled_kind?(:email) do
-      Regex.replace(@email_re, text, fn email ->
-        if allowlisted_email?(email), do: email, else: placeholder(:EMAIL, email)
+  defp apply_matches(text, matches) do
+    {acc, last} =
+      Enum.reduce(matches, {[], 0}, fn match, {acc, position} ->
+        chunk = binary_part(text, position, match.start - position)
+        {[placeholder(match.kind, match.key), chunk | acc], match.end}
       end)
-    else
-      text
-    end
-  end
 
-  defp redact_cards(text) do
-    if enabled_kind?(:card) do
-      Regex.replace(@card_re, text, fn candidate ->
-        digits = digits_only(candidate)
-
-        if String.length(digits) in 13..19 and luhn_valid?(digits) do
-          placeholder(:CARD, digits)
-        else
-          candidate
-        end
-      end)
-    else
-      text
-    end
-  end
-
-  defp redact_phones(text) do
-    if enabled_kind?(:phone) do
-      Regex.replace(@phone_re, text, fn candidate ->
-        digits = digits_only(candidate)
-        length = String.length(digits)
-
-        if length in 7..15 and String.match?(candidate, ~r/[^\d]/) and
-             not String.match?(candidate, ~r/\A\d{3}-\d{2}-\d{4}\z/) do
-          placeholder(:PHONE, digits)
-        else
-          candidate
-        end
-      end)
-    else
-      text
-    end
-  end
-
-  defp redact_ids(text) do
-    if enabled_kind?(:id) do
-      text
-      |> then(&Regex.replace(@ssn_re, &1, fn ssn -> placeholder(:ID, ssn) end))
-      |> then(
-        &Regex.replace(@labelled_id_re, &1, fn full, label, middle, value ->
-          if String.match?(value, ~r/\d/),
-            do: label <> middle <> placeholder(:ID, value),
-            else: full
-        end)
-      )
-    else
-      text
-    end
+    tail = binary_part(text, last, byte_size(text) - last)
+    IO.iodata_to_binary(Enum.reverse([tail | acc]))
   end
 
   # --- Shared helpers (used by `Exhub.Redaction.Scrub`) ---

@@ -175,6 +175,8 @@ defmodule Exhub.Application do
       # Owns the PII-redaction identity table (must outlive the proxied request
       # that fills it, or placeholder ids drift mid-conversation)
       {Exhub.Redaction.Store, []},
+      # Loopback-only preview page (`http://127.0.0.1:9070/`) for the redactor
+      {Exhub.Redaction.UiServer, []},
       {Exhub.MCP.DesktopServer,
        transport: :streamable_http,
        request_timeout: 600_000,

@@ -9,8 +9,10 @@
 - **Exempt**: FIM completions (code), `tool_calls` arguments (must round-trip), and structural fields (`model`, `tools`, `response_format`). Remote image/file parts whose URL carries userinfo or a credential-ish query parameter are dropped.
 - **Escape hatch**: `x-exhub-pii-redaction: off` on a proxied request forwards the body untouched — needed when the model must see the real address, which a placeholder can never supply.
 - **Config**: `:exhub, Exhub.Redaction` (`enabled`, per-detector switches, `max_identity_entries`, `email_allowlist`, `drop_credentialed_image_urls`). The allowlist defaults to RFC 2606 dev domains plus `github.com`, so `git@github.com` in diffs is untouched.
+- **Preview UI**: `http://127.0.0.1:9070/` (`Exhub.Redaction.UiPlug` on its own loopback listener) highlights matches in place, lists kind/value/placeholder/offsets, toggles between numbered placeholders and boundary scrubbing, and previews `redact_body/1` on a pasted request — using `analyze/1`, which shares its match list with `redact/1`, so the page cannot disagree with the forwarding path. A separate listener because `Exhub.Router` cannot be hot-reloaded while MCP SSE sessions hold its old code.
 - **Modified Files**:
   - `lib/exhub/redaction.ex`, `lib/exhub/redaction/store.ex`, `lib/exhub/redaction/scrub.ex` — new
+  - `lib/exhub/redaction/view.ex`, `lib/exhub/redaction/ui_plug.ex`, `lib/exhub/redaction/ui_server.ex` — new preview UI
   - `lib/exhub/proxy_plug.ex` — `maybe_redact/2`, header opt-out, log/error scrubbing
   - `lib/exhub/router.ex` — redact `/v1/messages` body
   - `lib/llm/client.ex`, `lib/llm/chain.ex` — redact messages on the direct-provider paths
