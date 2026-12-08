@@ -429,7 +429,10 @@ defmodule Exhub.Router do
   # ============================================================================
 
   post "/v1/messages" do
-    body = conn.body_params
+    # This route calls the provider directly (no `ProxyPlug` hop), so the
+    # redaction that happens in `ProxyPlug.encode_body_with_model_transforms/2`
+    # has to be applied here as well.
+    body = Exhub.Redaction.redact_body(conn.body_params)
 
     model = Map.get(body, "model", "")
     messages = Map.get(body, "messages", []) || []

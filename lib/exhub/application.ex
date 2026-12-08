@@ -172,6 +172,9 @@ defmodule Exhub.Application do
       {Exhub.MCP.Desktop.CostGuard, []},
       # Owns the secret-guard verdict cache ETS table (same reasoning as above)
       {Exhub.MCP.Desktop.SecretGuard, []},
+      # Owns the PII-redaction identity table (must outlive the proxied request
+      # that fills it, or placeholder ids drift mid-conversation)
+      {Exhub.Redaction.Store, []},
       {Exhub.MCP.DesktopServer,
        transport: :streamable_http,
        request_timeout: 600_000,

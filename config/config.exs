@@ -478,6 +478,34 @@ config :exhub, Exhub.MCP.Desktop.SecretGuard,
   guarded_tools: ~w(read_file read_multiple_files execute_command search_files),
   always_allow: []
 
+# In-band PII redaction for LLM-bound text (`Exhub.Redaction`). Every model
+# request that leaves the machine — through `Exhub.ProxyPlug` or the direct
+# LangChain paths (`Exhub.Llm.Client`, `Exhub.Llm.Chain`, `/v1/messages`) — has
+# emails, phones, Luhn-valid card numbers, anchored IDs, and secret-shaped
+# tokens replaced with stable numbered placeholders (`[EMAIL_1]`) before it is
+# forwarded. Placeholders are interned by HMAC fingerprint in
+# `Exhub.Redaction.Store`; plaintext is never stored. Code (FIM) is exempt.
+#   - `enabled`: master switch (off ⇒ bodies are forwarded untouched)
+#   - `email`/`phone`/`card`/`id`/`tokens`: per-detector switches
+#   - `max_identity_entries`: cap on interned identities per VM boot; beyond it
+#     new values redact to `KIND_0` without growing the table
+#   - `email_allowlist`: domains never redacted. Defaults cover RFC 2606 dev
+#     domains plus `github.com`, because `git@github.com` is a remote URL in
+#     code and diffs, not personal data
+#   - `drop_credentialed_image_urls`: drop remote image/file parts whose URL
+#     carries userinfo or a credential-ish query parameter
+# Per-request escape hatch: `x-exhub-pii-redaction: off` on a proxied request.
+# In-code defaults in `Exhub.Redaction` apply for any missing key.
+config :exhub, Exhub.Redaction,
+  enabled: true,
+  email: true,
+  phone: true,
+  card: true,
+  id: true,
+  tokens: true,
+  max_identity_entries: 1024,
+  drop_credentialed_image_urls: true
+
 # Network counterpart of the working-dir gate: after a failed outbound command,
 # `Exhub.MCP.Desktop.ProxyEnv` decides whether to retry it with HTTP(S) proxy
 # variables in the child's environment only (never persisted).

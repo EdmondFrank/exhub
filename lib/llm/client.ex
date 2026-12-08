@@ -243,6 +243,11 @@ defmodule Exhub.Llm.Client do
 
       with {:ok, messages} <- build_messages(request, hint),
            {:ok, model} <- build_chat_model(config, request) do
+        # This path builds a LangChain model against `config[:api_base]` and
+        # calls the provider directly, bypassing `Exhub.ProxyPlug`, so the
+        # prompt is redacted here too.
+        messages = Exhub.Redaction.redact_messages(messages)
+
         case run_chain(model, messages, config) do
           {:ok, %{content: content, usage: usage}} ->
             {:ok, %{content: content, model: name, usage: usage}}

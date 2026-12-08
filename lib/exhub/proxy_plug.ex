@@ -239,6 +239,7 @@ defmodule Exhub.ProxyPlug do
   def encode_body_with_model_transforms(body_params, conn) do
     body_params = fill_tool_calls_content(body_params)
     body_params = normalize_developer_role(body_params)
+    body_params = maybe_redact(body_params, conn)
 
     # Name-encoded reasoning controls (`Exhub.Router.ModelVariant`, Qwen family)
     # are honoured on the OpenAI-compatible routes only.
@@ -349,6 +350,24 @@ defmodule Exhub.ProxyPlug do
 
   defp normalize_developer_role(body_params), do: body_params
 
+  # In-band PII redaction (`Exhub.Redaction`): message content and system
+  # prompts are scrubbed before the request leaves the machine. Tool arguments,
+  # model name, and the tools themselves are untouched so the request still
+  # means the same thing upstream. `x-exhub-pii-redaction: off` opts one request
+  # out — drafting a message to a specific person needs the real address.
+  defp maybe_redact(body_params, conn) do
+    if pii_redaction_disabled?(conn),
+      do: body_params,
+      else: Exhub.Redaction.redact_body(body_params)
+  end
+
+  defp pii_redaction_disabled?(conn) do
+    case Plug.Conn.get_req_header(conn, "x-exhub-pii-redaction") do
+      [value | _] -> String.downcase(String.trim(value)) in ~w(off 0 false no)
+      [] -> false
+    end
+  end
+
   # Model-name variant suffixes (`Exhub.Router.ModelVariant`) are honoured on
   # the OpenAI-compatible routes only.
   defp openai_proxy?(conn) do
@@ -378,7 +397,7 @@ defmodule Exhub.ProxyPlug do
     case resp do
       {:ok, %{status: status, body: resp_body}} when status < 200 or status >= 300 ->
         Logger.warning(
-          "Upstream request failed: status=#{status}, path=#{conn.request_path}, body=#{inspect(resp_body)}"
+          "Upstream request failed: status=#{status}, path=#{conn.request_path}, body=#{Exhub.Redaction.Scrub.scrub_error(inspect(resp_body), 1_000)}"
         )
 
       {:ok, %{status: status}} when status < 200 or status >= 300 ->
@@ -386,7 +405,7 @@ defmodule Exhub.ProxyPlug do
 
       {:error, reason} ->
         Logger.error(
-          "Upstream request error: path=#{conn.request_path}, reason=#{inspect(reason)}"
+          "Upstream request error: path=#{conn.request_path}, reason=#{Exhub.Redaction.Scrub.scrub_error(reason)}"
         )
 
       _ ->

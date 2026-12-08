@@ -22,6 +22,7 @@ defmodule Exhub.Llm.Chain do
   end
 
   def execute(llm_chain, initial_messages) do
+    initial_messages = Exhub.Redaction.redact_messages(initial_messages)
     llm_chain = maybe_apply_pool(llm_chain, initial_messages)
 
     case LLMChain.new!(llm_chain)
@@ -31,12 +32,13 @@ defmodule Exhub.Llm.Chain do
         updated_chain |> ChainResult.to_string()
 
       {:error, _, %LangChainError{message: message} = error} ->
-        Logger.error("LLMChain.run failed: #{inspect(error)}")
+        Logger.error("LLMChain.run failed: #{Exhub.Redaction.Scrub.scrub_error(error, 1_000)}")
         message
     end
   end
 
   def execute(llm_chain, initial_messages, functions, custom_context) do
+    initial_messages = Exhub.Redaction.redact_messages(initial_messages)
     llm_chain = maybe_apply_pool(llm_chain, initial_messages, functions)
 
     case LLMChain.new!(Map.put(llm_chain, :custom_context, custom_context))
@@ -47,12 +49,13 @@ defmodule Exhub.Llm.Chain do
         updated_chain |> ChainResult.to_string()
 
       {:error, _, %LangChainError{message: message} = error} ->
-        Logger.error("LLMChain.run failed: #{inspect(error)}")
+        Logger.error("LLMChain.run failed: #{Exhub.Redaction.Scrub.scrub_error(error, 1_000)}")
         message
     end
   end
 
   def run(llm_chain, initial_messages, functions, custom_context, callbacks \\ %{}) do
+    initial_messages = Exhub.Redaction.redact_messages(initial_messages)
     llm_chain = maybe_apply_pool(llm_chain, initial_messages, functions)
     chain = LLMChain.new!(Map.put(llm_chain, :custom_context, custom_context))
     # chain = if functions != [], do: LLMChain.add_tools(chain, functions), else: chain
@@ -62,6 +65,7 @@ defmodule Exhub.Llm.Chain do
   end
 
   def execute_with_schema(llm_chain, initial_messages, json_schema) do
+    initial_messages = Exhub.Redaction.redact_messages(initial_messages)
     llm_chain = maybe_apply_pool(llm_chain, initial_messages)
 
     # Add response_format to the LLM configuration for structured output
@@ -84,7 +88,10 @@ defmodule Exhub.Llm.Chain do
         updated_chain |> ChainResult.to_string()
 
       {:error, _, %LangChainError{message: message} = error} ->
-        Logger.error("LLMChain.run with schema failed: #{inspect(error)}")
+        Logger.error(
+          "LLMChain.run with schema failed: #{Exhub.Redaction.Scrub.scrub_error(error, 1_000)}"
+        )
+
         {:error, message}
     end
   end

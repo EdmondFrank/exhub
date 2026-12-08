@@ -48,13 +48,19 @@ defmodule Exhub.Memory.SecretScan do
     end
   end
 
-  @doc "Replace every matched secret with `[REDACTED]`."
+  @doc """
+  Replace every matched secret with `[REDACTED]`.
+
+  Delegates to `Exhub.Redaction.Scrub` so memory previews and every other
+  boundary share one token detector set (prefix tokens, `key=value`, Bearer).
+  The four-character hint log scrubbing uses is off here: memory notes are
+  persisted and promotable into committed skill files, where even the last four
+  characters of a live credential do not belong. `scan/1` above keeps the write
+  gate's label list.
+  """
   @spec redact(String.t()) :: String.t()
-  def redact(text) when is_binary(text) do
-    Enum.reduce(@findings, text, fn {re, _label}, acc ->
-      Regex.replace(re, acc, "[REDACTED]")
-    end)
-  end
+  def redact(text) when is_binary(text),
+    do: Exhub.Redaction.Scrub.scrub_secrets(text, hint: false)
 
   def redact(value), do: value
 end

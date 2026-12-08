@@ -1,5 +1,27 @@
 # Recent Enhancements
 
+## Redaction — In-Band PII Scrubbing for LLM Traffic
+
+- **Feature**: `Exhub.Redaction` scrubs PII and secrets from every prompt that leaves the machine — emails, `+`-prefixed and local phone numbers, Luhn-valid card numbers, SSN/passport runs, and token shapes (`key=value`, `Bearer`, `sk-`/`ghp_`/`glpat-`/`AKIA…`) — replacing each with a stable numbered placeholder (`[EMAIL_1]`, `[CARD_2]`). Modelled on nullclaw's `redaction.zig`.
+- **Wiring**: `ProxyPlug.encode_body_with_model_transforms/2` (all provider proxy routes), `POST /v1/messages`, `Exhub.Llm.Client.chat/2` (the `llm` MCP tools and sagents), and `Exhub.Llm.Chain`'s execute/run/schema paths — the three forward paths that existed, since ExHub has no single request pipeline.
+- **Identity**: `Exhub.Redaction.Store` (supervised, ETS) interns placeholders by HMAC-SHA256 fingerprint under a random per-boot key; fingerprints only, never plaintext, bounded by `:max_identity_entries` with `KIND_0` overflow. Without the store, placeholders fall back to a six-hex digest.
+- **Boundaries**: `Exhub.Redaction.Scrub` replaces tokens with `[REDACTED:abcd]` (hint format) in `ProxyPlug.log_response/2` and the `LLMChain.run` error logs, masks credential headers, and caps provider errors at 200 chars. `Memory.SecretScan.redact/1` delegates to it with `hint: false` — memory notes are persisted and promotable, so no credential characters may survive.
+- **Exempt**: FIM completions (code), `tool_calls` arguments (must round-trip), and structural fields (`model`, `tools`, `response_format`). Remote image/file parts whose URL carries userinfo or a credential-ish query parameter are dropped.
+- **Escape hatch**: `x-exhub-pii-redaction: off` on a proxied request forwards the body untouched — needed when the model must see the real address, which a placeholder can never supply.
+- **Config**: `:exhub, Exhub.Redaction` (`enabled`, per-detector switches, `max_identity_entries`, `email_allowlist`, `drop_credentialed_image_urls`). The allowlist defaults to RFC 2606 dev domains plus `github.com`, so `git@github.com` in diffs is untouched.
+- **Modified Files**:
+  - `lib/exhub/redaction.ex`, `lib/exhub/redaction/store.ex`, `lib/exhub/redaction/scrub.ex` — new
+  - `lib/exhub/proxy_plug.ex` — `maybe_redact/2`, header opt-out, log/error scrubbing
+  - `lib/exhub/router.ex` — redact `/v1/messages` body
+  - `lib/llm/client.ex`, `lib/llm/chain.ex` — redact messages on the direct-provider paths
+  - `lib/exhub/memory/secret_scan.ex` — `redact/1` delegates to `Scrub`
+  - `lib/exhub/application.ex` — supervise `Exhub.Redaction.Store`
+  - `config/config.exs` — `:exhub, Exhub.Redaction` block
+  - `docs/modules/redaction.md` — new
+  - `test/exhub/redaction_test.exs`, `test/exhub/redaction/store_test.exs`, `test/exhub/redaction/scrub_test.exs`, `test/exhub/proxy_plug_redaction_test.exs` — new
+
+---
+
 ## FIM — MoArk MiniCPM5-2B Provider (new default)
 
 - **Feature**: new `moark` FIM provider, `MiniCPM5-2B` on MoArk (`https://api.moark.com/v1`), and it is now the default `exhub-fim-provider`.
