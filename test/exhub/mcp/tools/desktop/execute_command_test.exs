@@ -76,11 +76,27 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
       assert body(resp) == "out\n--- stderr ---\nerr\n"
     end
 
+    test "a command containing sleep defaults to blocking (sync) mode" do
+      # A sleep is an intentional wait: without an explicit `async`, the call
+      # must block to completion instead of returning a running process_id.
+      params = %{command: "sleep 0.2; echo done", working_dir: @tmp_dir}
+
+      {:reply, resp, %{}} = ExecuteCommand.execute(params, %{})
+
+      refute resp.isError
+      assert text(resp) =~ "done"
+      assert field(resp, "exit_code") == 0
+      refute text(resp) =~ "process_id"
+    end
+
     test "answers with a process_id when the command outlives wait_ms" do
       # Emit some output, then hang well past the wait window.
+      # Explicit `async: true` overrides the sleep default so this still
+      # exercises the streaming path.
       params = %{
         command: "printf 'line1\\nline2\\n'; sleep 30",
         wait_ms: 400,
+        async: true,
         working_dir: @tmp_dir
       }
 
@@ -104,7 +120,8 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
     end
 
     test "records the real child OS pid, never a look-alike" do
-      params = %{command: "sleep 30", wait_ms: 300, working_dir: @tmp_dir}
+      # Explicit `async: true` overrides the sleep default.
+      params = %{command: "sleep 30", wait_ms: 300, async: true, working_dir: @tmp_dir}
 
       {:reply, resp, %{}} = ExecuteCommand.execute(params, %{})
 
@@ -156,7 +173,10 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommandTest do
       # must leave the async default (and its wait_ms window) in force — a Lua
       # code_mode script that passes one keeps control of the call.
       params = %{
-        command: "sleep 5",
+        # No `sleep` here: this test is about the default async path when only
+        # `timeout_ms` is supplied, so the command must not trigger the sleep
+        # default.
+        command: "tail -f /dev/null",
         timeout_ms: 300,
         wait_ms: 200,
         working_dir: @tmp_dir

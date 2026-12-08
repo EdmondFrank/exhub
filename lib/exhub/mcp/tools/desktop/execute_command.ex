@@ -19,6 +19,11 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
     * `interactive: true` — keep stdin open for `interact_with_process` and
       answer immediately with the `process_id` (a PTY is the default backend).
 
+  A command that contains a `sleep` command defaults to blocking (`async:
+  false`) unless `async` is set explicitly: a sleep is an intentional wait, so
+  returning a still-running `process_id` after `wait_ms` would only make the
+  caller poll for a result it asked to wait for.
+
   Mode selection ignores `timeout_ms`: honouring it only in blocking mode keeps
   the async default (and its `wait_ms` wait) in force for callers that merely
   pass a timeout — notably Lua `code_mode`, whose own wall clock is the outer
@@ -47,7 +52,9 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
     far — follow it with `read_process_output`, feed it with
     `interact_with_process`, stop it with `kill_process`.
 
-    `async: false` blocks up to `timeout_ms` and kills the command there.
+    `async: false` blocks up to `timeout_ms` and kills the command there. A
+    command containing `sleep` defaults to this blocking mode unless `async` is
+    set explicitly.
     `interactive: true` keeps stdin open and answers immediately with the id.
 
     The reply is plain text: `key: value` lines (`exit_code`, `cwd`,
@@ -65,7 +72,7 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
 
     field(:async, :boolean,
       description:
-        "Wait only `wait_ms` then reply with a running process_id (default true). false = block until `timeout_ms`."
+        "Wait only `wait_ms` then reply with a running process_id (default true, except commands containing `sleep`, which default to blocking). false = block until `timeout_ms`."
     )
 
     field(:wait_ms, :integer,
@@ -129,16 +136,31 @@ defmodule Exhub.MCP.Tools.Desktop.ExecuteCommand do
     end
   end
 
-  # `interactive: true` always answers immediately; only an explicit
-  # `async: false` blocks. `timeout_ms` deliberately does NOT select blocking
-  # mode — it is merely the blocking-mode budget — so the async default (and its
-  # `wait_ms` window) survives callers that pass a timeout, e.g. Lua code_mode
-  # scripts whose own wall clock is the outer bound.
+  # `interactive: true` always answers immediately. `async: false` blocks, and a
+  # command containing a `sleep` also defaults to blocking unless `async` is set
+  # explicitly. `timeout_ms` deliberately does NOT select blocking mode — it is
+  # merely the blocking-mode budget — so the async default (and its `wait_ms`
+  # window) survives callers that pass a timeout, e.g. Lua code_mode scripts
+  # whose own wall clock is the outer bound.
   defp mode(_params, true), do: :interactive
 
   defp mode(params, _interactive) do
-    if Map.get(params, :async) == false, do: :blocking, else: :async
+    async = Map.get(params, :async)
+
+    cond do
+      async == false -> :blocking
+      async == true -> :async
+      is_nil(async) and sleep_command?(Map.get(params, :command)) -> :blocking
+      true -> :async
+    end
   end
+
+  # A `sleep` is an explicit wait, so a command that contains one defaults to
+  # blocking: returning a still-running `process_id` after `wait_ms` would only
+  # make the caller poll for a result it already asked to wait for. An explicit
+  # `async` value still wins (handled above).
+  defp sleep_command?(command) when is_binary(command), do: Regex.match?(~r/\bsleep\b/, command)
+  defp sleep_command?(_command), do: false
 
   defp run(:interactive, command, working_dir, _interactive, pty, _params, frame) do
     process_id = ProcessLauncher.new_process_id()

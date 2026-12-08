@@ -514,7 +514,9 @@ The `context` field shows `context_lines` before and after each match:
 Runs a shell command in a login shell as a tracked process. The default is
 non-blocking: the call waits up to `wait_ms` for the command to finish, then
 answers with either the result or a `process_id` the other process tools accept.
-This one tool replaces the former `execute_command` / `start_process` split.
+A command containing a `sleep` defaults to blocking instead (unless `async` is
+set explicitly), since a sleep is an intentional wait. This one tool replaces
+the former `execute_command` / `start_process` split.
 
 **Parameters**
 
@@ -522,7 +524,7 @@ This one tool replaces the former `execute_command` / `start_process` split.
 |---------------|---------|------------|-------------|-----------------------------------------------------------------------------|
 | `command`     | string  | yes        | —           | The shell command to execute                                                |
 | `working_dir` | string  | see below  | —           | Working directory; falls back to the request's `x-project-dir` header       |
-| `async`       | boolean | no         | `true`      | Return once `wait_ms` elapses instead of blocking                           |
+| `async`       | boolean | no         | `true`*     | Return once `wait_ms` elapses instead of blocking. *Commands containing `sleep` default to `false` (blocking) unless set explicitly |
 | `wait_ms`     | integer | no         | `5000`      | How long to wait for completion in async mode                               |
 | `timeout_ms`  | integer | no         | `30000`     | Blocking-mode timeout; the command is killed at it. Only honoured when `async: false` — it does not switch modes |
 | `interactive` | boolean | no         | `false`     | Keep stdin open for `interact_with_process`                                 |
