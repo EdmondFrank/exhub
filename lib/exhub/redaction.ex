@@ -57,7 +57,11 @@ defmodule Exhub.Redaction do
 
   # --- Patterns ---
 
-  @email_re ~r/[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}/
+  # Quantifiers are bounded (local part ≤ 64, DNS label ≤ 63, TLD ≤ 63) so
+  # this cannot backtrack quadratically: an unbounded `[...]+` before the
+  # required `@` rescans to end-of-string at every start position on a long
+  # no-`@` run (a hex hash, base64 blob, or ID), which stalled every request.
+  @email_re ~r/[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63})*\.[A-Za-z]{2,63}/
 
   @phone_re ~r/(?<![\w+])(?:\+\d{1,3}[\s.\-]?(?:\(\d{1,5}\)[\s.\-]?)?\d{2,4}[\s.\-]?\d{2,4}(?:[\s.\-]?\d{2,4})?|\(\d{3}\)[\s.\-]?\d{3}[\s.\-]?\d{4}|\d{3}[\s.\-]\d{3}[\s.\-]\d{4})(?!\d)/
 
@@ -76,7 +80,7 @@ defmodule Exhub.Redaction do
   # Cheap gate: one sweep decides whether the full pass set runs at all. It must
   # cover every shape the passes detect — a missed alternative here silently
   # disables that detector.
-  @any_re ~r/(?:[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+\.[A-Za-z]{2,}|\bBearer\s+[A-Za-z0-9._\-+\/=]{16,}|\bsk-[A-Za-z0-9_\-]{16,}|\bxox[baprs]-|gh[pousr]_[A-Za-z0-9]{20,}|glpat-|AKIA[0-9A-Z]{16}|pypi-|npm_[A-Za-z0-9]{16,}|shpat_|(?i:(?:api[_-]?key|secret|token|password|passwd|access[_-]?key|client[_-]?secret)\b)\s*["']?\s*[:=]|(?i:passport|national\s+id|social\s+security|ssn|id\s+card)\b|\b(?:\d[ \-]?){13,19}(?!\d)|(?:\+\d{1,3}[\s.\-]|\(\d{3}\)[\s.\-]?\d{3}|\b\d{3}[ \.\-]\d{3}[ \.\-]\d{4}(?!\d))|\b\d{3}-\d{2}-\d{4}\b)/
+  @any_re ~r/(?:[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}\.[A-Za-z]{2,63}|\bBearer\s+[A-Za-z0-9._\-+\/=]{16,}|\bsk-[A-Za-z0-9_\-]{16,}|\bxox[baprs]-|gh[pousr]_[A-Za-z0-9]{20,}|glpat-|AKIA[0-9A-Z]{16}|pypi-|npm_[A-Za-z0-9]{16,}|shpat_|(?i:(?:api[_-]?key|secret|token|password|passwd|access[_-]?key|client[_-]?secret)\b)\s*["']?\s*[:=]|(?i:passport|national\s+id|social\s+security|ssn|id\s+card)\b|\b(?:\d[ \-]?){13,19}(?!\d)|(?:\+\d{1,3}[\s.\-]|\(\d{3}\)[\s.\-]?\d{3}|\b\d{3}[ \.\-]\d{3}[ \.\-]\d{4}(?!\d))|\b\d{3}-\d{2}-\d{4}\b)/
 
   @credential_query ~r/(?i)(?:^|&)(?:[^=&]*(?:token|secret|key|password|passwd|sig|credential|auth)[^=&]*)=/
 

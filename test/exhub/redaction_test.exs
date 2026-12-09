@@ -24,6 +24,19 @@ defmodule Exhub.RedactionTest do
     end
   end
 
+  describe "performance" do
+    test "a long token run with no email stays cheap (no quadratic backtracking)" do
+      # ~192 KB of hex: real prompts carry hashes, JWTs and base64 blobs. The
+      # unbounded local-part `[...]+` before a required `@` used to rescan to
+      # end-of-string at every start position, taking ~14 s here.
+      text = String.duplicate("deadbeef0123456789abcdef", 8_000)
+
+      task = Task.async(fn -> Redaction.has_match?(text) end)
+
+      assert Task.await(task, 5_000) == false
+    end
+  end
+
   describe "clean text" do
     test "is returned unchanged (same binary)" do
       text = "defmodule Foo do\n  def bar(socket), do: {:ok, socket}\nend"
