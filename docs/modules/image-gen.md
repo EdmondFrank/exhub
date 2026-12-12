@@ -35,8 +35,8 @@ Generate a high-quality image from a text description.
 | `prompt`              | string  | ✓        | —                                | Text description of the image to generate. Be specific and detailed.     |
 | `model`               | string  |          | `qwen-image-2.0`                 | Model to use (see table below)                                           |
 | `size`                | string  |          | `1024x1024`                      | Output image dimensions (see sizes below)                                |
-| `negative_prompt`     | string  |          | Standard quality negative prompt | Elements to avoid. Not supported by `Kolors`. Sent top-level for WAN models. |
-| `guidance_scale`      | float   |          | Model default                    | How closely the model follows the prompt. Not supported by `Qwen-Image`. |
+| `negative_prompt`     | string  |          | Standard quality negative prompt | Elements to avoid. Only sent for models that support it; sent top-level for WAN models. |
+| `guidance_scale`      | float   |          | Model default                    | How closely the model follows the prompt. Not supported by the qwen models or `flux-3-image-klein`. |
 | `num_inference_steps` | integer |          | Model default                    | Denoising steps. Higher = better quality but slower.                     |
 | `n`                   | integer |          | `1`                              | Number of images to generate (1-4). WAN models only.                    |
 | `seed`                | integer |          | `0` (WAN models)                 | Random seed for reproducible generation. WAN models only.               |
@@ -46,30 +46,19 @@ Generate a high-quality image from a text description.
 
 | Model                              | `negative_prompt` | `guidance_scale` | `num_inference_steps` | Default steps | Default scale |
 |------------------------------------|:-----------------:|:----------------:|:---------------------:|:-------------:|:-------------:|
+| `gpt-image-2`                      | —                 | —                | —                     | —             | —             |
 | `qwen-image-2.0` *(default)*       | ✓                 | —                | ✓                     | 30            | —             |
 | `qwen-image-2.0-pro`               | ✓                 | —                | ✓                     | 30            | —             |
-| `Qwen-Image`                       | ✓                 | —                | ✓                     | 30            | —             |
-| `Qwen-Image-2512`                  | ✓                 | —                | ✓                     | 30            | —             |
-| `Qwen-Image-Layered`               | ✓                 | —                | ✓                     | 30            | —             |
 | `wan2.7-image`                     | ✓                 | ✓                | ✓                     | 30            | 7.5           |
 | `wan2.7-image-pro`                 | ✓                 | ✓                | ✓                     | 30            | 7.5           |
-| `Kolors`                           | —                 | ✓                | ✓                     | 25            | 7.5           |
 | `GLM-Image`                        | ✓                 | ✓                | ✓                     | 30            | 1.5           |
 | `flux-1-schnell`                   | —                 | ✓                | ✓                     | 4             | 0.0           |
-| `FLUX.1-dev`                       | ✓                 | ✓                | ✓                     | 28            | 3.5           |
-| `FLUX_1-Krea-dev`                  | ✓                 | ✓                | ✓                     | 28            | 3.5           |
 | `FLUX.1-Kontext-dev`               | ✓                 | ✓                | ✓                     | 28            | 3.5           |
-| `FLUX.2-dev`                       | ✓                 | ✓                | ✓                     | 20            | 7.5           |
 | `FLUX.2-klein-9B`                  | —                 | ✓                | ✓                     | 8             | 3.5           |
 | `FLUX.2-klein-4B`                  | —                 | ✓                | ✓                     | 8             | 3.5           |
-| `stable-diffusion-xl-base-1.0`     | ✓                 | ✓                | ✓                     | 30            | 7.5           |
-| `stable-diffusion-3.5-large-turbo` | ✓                 | ✓                | ✓                     | 8             | 1.0           |
-| `stable-diffusion-3-medium`        | ✓                 | ✓                | ✓                     | 28            | 7.0           |
-| `CogView4_6B`                      | ✓                 | ✓                | ✓                     | 50            | 7.5           |
-| `HiDream-I1-Full`                  | ✓                 | ✓                | ✓                     | 50            | 7.0           |
 | `z-image-turbo`                    | —                 | ✓                | ✓                     | 8             | 3.5           |
-| `Z-Image`                          | ✓                 | ✓                | ✓                     | 28            | 5.0           |
 | `LongCat-Image`                    | ✓                 | ✓                | ✓                     | 28            | 5.0           |
+| `flux-3-image-klein`               | —                 | —                | —                     | —             | —             |
 
 ### Supported Sizes
 
@@ -86,14 +75,14 @@ Generate a high-quality image from a text description.
 | `640x1024`              | 10:16 portrait  |
 | `2048x2048`             | 1:1 high-res    |
 
-> WAN models (`wan2.7-image`, `wan2.7-image-pro`) additionally support the size aliases `1K`, `2K`, and `4K`. When a WAN model is selected, pixel sizes (e.g. `1024x1024`) are automatically converted to the nearest alias (`≤1024 → 1K`, `≤2048 → 2K`, `>2048 → 4K`), and the default size is `2K`.
+> WAN models (`wan2.7-image`, `wan2.7-image-pro`) additionally support the size aliases `1K`, `2K`, and `4K`. When a WAN model is selected, pixel sizes (e.g. `1024x1024`) are automatically converted to the nearest alias (`≤1024 → 1K`, `≤2048 → 2K`, `>2048 → 4K`), and the default size is `2K`. The qwen models (`qwen-image-2.0`, `qwen-image-2.0-pro`) use `*` as the size separator server-side (handled automatically), and `gpt-image-2` ignores `size`.
 
 ### Response Format
 
 ```json
 {
   "image_url": "https://moark.com/...",
-  "model": "Qwen-Image",
+  "model": "qwen-image-2.0",
   "size": "1024x1024",
   "prompt": "a cat sitting on a mountain at sunset",
   "params": {
@@ -116,28 +105,28 @@ Display the image with markdown: `![Generated Image](image_url)`
 }
 ```
 
-### Kolors with custom guidance
+### GLM-Image with custom guidance
 
 ```json
 {
   "prompt": "a futuristic city skyline at night, neon lights, cyberpunk style",
-  "model": "Kolors",
+  "model": "GLM-Image",
   "size": "1024x576",
-  "guidance_scale": 10.0,
-  "num_inference_steps": 28
+  "guidance_scale": 2.0,
+  "num_inference_steps": 30
 }
 ```
 
-### FLUX.2-dev portrait
+### FLUX.2-klein-9B portrait
 
 ```json
 {
   "prompt": "portrait of a young woman with flowing red hair, soft studio lighting, detailed",
-  "model": "FLUX.2-dev",
+  "model": "FLUX.2-klein-9B",
   "size": "768x1024",
   "negative_prompt": "blurry, low quality, distorted face",
-  "num_inference_steps": 30,
-  "guidance_scale": 9.0
+  "num_inference_steps": 8,
+  "guidance_scale": 3.5
 }
 ```
 

@@ -27,11 +27,8 @@ defmodule Exhub.LLMModels do
 
   ## Default model
 
-  `default_llm_name/0` returns `openai/qwen3.8-flash--no-think`. The `--no-think`
-  suffix is an `Exhub.Router.ModelVariant` control: the OpenAI-compatible proxy
-  routes strip it and disable Qwen thinking, while `Exhub.Llm.LlmConfigServer`
-  resolves it to the base `openai/qwen3.8-flash` configuration for LangChain
-  chains (which call the provider directly and cannot send the thinking extras).
+  `default_llm_name/0` returns `openai/hy4-flash` (Tencent Hunyuan 4 Flash on
+  the Moark catalog).
   """
 
   # ============================================================================
@@ -128,7 +125,23 @@ defmodule Exhub.LLMModels do
     # must be listed verbatim to be billed through the Gitee AI pool.
     "MiniMax-M3.1-Flash",
     "mimo-v2.5-pro",
-    "mimo-v2.5"
+    "mimo-v2.5",
+    # Recent text-generation models from the Moark catalog (2026-12)
+    "qwen4-35b-a3b",
+    "Qwen4-Max",
+    "qwen3.8-max",
+    "qwen3.8-max-0902",
+    "qwen3.8-27b",
+    "GLM-5.4",
+    "GLM-5.3",
+    "step-5",
+    "hy4",
+    "hy4-flash",
+    "kimi-k3.1-pro",
+    "kimi-k3.1-pro-highspeed",
+    "MiMo-V2.6-Pro-UltraSpeed",
+    "Qwen3-Omni-30B-A3B-Instruct",
+    "ERNIE-5.0-Thinking"
   ]
 
   # Served by the MiniMax open platform (api.minimax.cn) directly. These names
@@ -501,7 +514,7 @@ defmodule Exhub.LLMModels do
   base model's configuration.
   """
   @spec default_llm_name() :: String.t()
-  def default_llm_name, do: "openai/qwen3.8-flash--no-think"
+  def default_llm_name, do: "openai/hy4-flash"
 
   @doc """
   Checks if a model name is known (exists in any model list).

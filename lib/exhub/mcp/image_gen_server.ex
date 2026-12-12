@@ -6,8 +6,8 @@ defmodule Exhub.MCP.ImageGenServer do
   and the `i2i` tool which generates images guided by existing image(s), both
   using the Gitee AI image generation API (OpenAI-compatible).
 
-  Supported models: Qwen-Image, Kolors, GLM-Image, FLUX.2-dev,
-  FLUX.1-dev, flux-1-schnell, Z-Image, LongCat-Image, and more.
+  Supported models: Qwen-Image 2.0, Wan 2.7, GLM-Image, FLUX.2-klein,
+  FLUX.1-Kontext, MiniMax H3-Image, LongCat-Image, and more.
 
   The server uses HTTP transport and can be accessed at the /image-gen/mcp endpoint.
   """

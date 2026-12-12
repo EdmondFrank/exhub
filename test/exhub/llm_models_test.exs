@@ -4,8 +4,8 @@ defmodule Exhub.LLMModelsTest do
   alias Exhub.LLMModels
 
   describe "default_llm_name/0" do
-    test "defaults to the qwen3.8-flash no-think variant" do
-      assert LLMModels.default_llm_name() == "openai/qwen3.8-flash--no-think"
+    test "defaults to the hy4-flash model" do
+      assert LLMModels.default_llm_name() == "openai/hy4-flash"
     end
 
     test "the default's base model is a known GiteeAI model" do
@@ -15,7 +15,7 @@ defmodule Exhub.LLMModelsTest do
         |> List.last()
         |> Exhub.Router.ModelVariant.normalize()
 
-      assert base == "qwen3.8-flash"
+      assert base == "hy4-flash"
       assert base in LLMModels.giteeai_models()
       assert LLMModels.known_model?(base)
     end

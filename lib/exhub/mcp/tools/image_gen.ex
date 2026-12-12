@@ -18,28 +18,16 @@ defmodule Exhub.MCP.Tools.ImageGen do
     gpt-image-2
     qwen-image-2.0
     qwen-image-2.0-pro
-    Qwen-Image
-    Qwen-Image-2512
-    Qwen-Image-Layered
     wan2.7-image
     wan2.7-image-pro
-    Kolors
     GLM-Image
     flux-1-schnell
-    FLUX.1-dev
-    FLUX_1-Krea-dev
     FLUX.1-Kontext-dev
-    FLUX.2-dev
     FLUX.2-klein-9B
     FLUX.2-klein-4B
-    stable-diffusion-xl-base-1.0
-    stable-diffusion-3.5-large-turbo
-    stable-diffusion-3-medium
-    CogView4_6B
-    HiDream-I1-Full
     z-image-turbo
-    Z-Image
     LongCat-Image
+    flux-3-image-klein
   )
 
   # WAN models support extra params (n, seed, prompt_extend, 1K/2K/4K sizes)
@@ -68,58 +56,30 @@ defmodule Exhub.MCP.Tools.ImageGen do
   @supported_params %{
     "qwen-image-2.0" => [:negative_prompt, :num_inference_steps],
     "qwen-image-2.0-pro" => [:negative_prompt, :num_inference_steps],
-    "Qwen-Image" => [:negative_prompt, :num_inference_steps],
-    "Qwen-Image-2512" => [:negative_prompt, :num_inference_steps],
-    "Qwen-Image-Layered" => [:negative_prompt, :num_inference_steps],
     "wan2.7-image" => [:negative_prompt, :num_inference_steps, :guidance_scale],
     "wan2.7-image-pro" => [:negative_prompt, :num_inference_steps, :guidance_scale],
-    "Kolors" => [:num_inference_steps, :guidance_scale],
     "GLM-Image" => [:negative_prompt, :num_inference_steps, :guidance_scale],
     "flux-1-schnell" => [:num_inference_steps, :guidance_scale],
-    "FLUX.1-dev" => [:negative_prompt, :num_inference_steps, :guidance_scale],
-    "FLUX_1-Krea-dev" => [:negative_prompt, :num_inference_steps, :guidance_scale],
     "FLUX.1-Kontext-dev" => [:negative_prompt, :num_inference_steps, :guidance_scale],
-    "FLUX.2-dev" => [:negative_prompt, :num_inference_steps, :guidance_scale],
     "FLUX.2-klein-9B" => [:num_inference_steps, :guidance_scale],
     "FLUX.2-klein-4B" => [:num_inference_steps, :guidance_scale],
-    "stable-diffusion-xl-base-1.0" => [:negative_prompt, :num_inference_steps, :guidance_scale],
-    "stable-diffusion-3.5-large-turbo" => [
-      :negative_prompt,
-      :num_inference_steps,
-      :guidance_scale
-    ],
-    "stable-diffusion-3-medium" => [:negative_prompt, :num_inference_steps, :guidance_scale],
-    "CogView4_6B" => [:negative_prompt, :num_inference_steps, :guidance_scale],
-    "HiDream-I1-Full" => [:negative_prompt, :num_inference_steps, :guidance_scale],
     "z-image-turbo" => [:num_inference_steps, :guidance_scale],
-    "Z-Image" => [:negative_prompt, :num_inference_steps, :guidance_scale],
-    "LongCat-Image" => [:negative_prompt, :num_inference_steps, :guidance_scale]
+    "LongCat-Image" => [:negative_prompt, :num_inference_steps, :guidance_scale],
+    # Relies on the provider's own defaults; no extra_body is sent.
+    "flux-3-image-klein" => []
   }
 
   @model_defaults %{
     "qwen-image-2.0" => %{num_inference_steps: 30},
     "qwen-image-2.0-pro" => %{num_inference_steps: 30},
-    "Qwen-Image" => %{num_inference_steps: 30},
-    "Qwen-Image-2512" => %{num_inference_steps: 30},
-    "Qwen-Image-Layered" => %{num_inference_steps: 30},
     "wan2.7-image" => %{num_inference_steps: 30, guidance_scale: 7.5},
     "wan2.7-image-pro" => %{num_inference_steps: 30, guidance_scale: 7.5},
-    "Kolors" => %{num_inference_steps: 25, guidance_scale: 7.5},
     "GLM-Image" => %{num_inference_steps: 30, guidance_scale: 1.5},
     "flux-1-schnell" => %{num_inference_steps: 4, guidance_scale: 0.0},
-    "FLUX.1-dev" => %{num_inference_steps: 28, guidance_scale: 3.5},
-    "FLUX_1-Krea-dev" => %{num_inference_steps: 28, guidance_scale: 3.5},
     "FLUX.1-Kontext-dev" => %{num_inference_steps: 28, guidance_scale: 3.5},
-    "FLUX.2-dev" => %{num_inference_steps: 20, guidance_scale: 7.5},
     "FLUX.2-klein-9B" => %{num_inference_steps: 8, guidance_scale: 3.5},
     "FLUX.2-klein-4B" => %{num_inference_steps: 8, guidance_scale: 3.5},
-    "stable-diffusion-xl-base-1.0" => %{num_inference_steps: 30, guidance_scale: 7.5},
-    "stable-diffusion-3.5-large-turbo" => %{num_inference_steps: 8, guidance_scale: 1.0},
-    "stable-diffusion-3-medium" => %{num_inference_steps: 28, guidance_scale: 7.0},
-    "CogView4_6B" => %{num_inference_steps: 50, guidance_scale: 7.5},
-    "HiDream-I1-Full" => %{num_inference_steps: 50, guidance_scale: 7.0},
     "z-image-turbo" => %{num_inference_steps: 8, guidance_scale: 3.5},
-    "Z-Image" => %{num_inference_steps: 28, guidance_scale: 5.0},
     "LongCat-Image" => %{num_inference_steps: 28, guidance_scale: 5.0}
   }
 
@@ -156,28 +116,16 @@ defmodule Exhub.MCP.Tools.ImageGen do
     - `gpt-image-2` — OpenAI's latest image model (via Moark), supports `quality` (low/medium/high/auto) and `n` (1-10)
     - `qwen-image-2.0` (default) — Alibaba latest Qwen-Image 2.0, superior quality and text rendering
     - `qwen-image-2.0-pro` — Qwen-Image 2.0 Pro, enhanced quality and detail
-    - `Qwen-Image` — Alibaba 20B MMDiT, excellent text rendering in Chinese & English
-    - `Qwen-Image-2512` — Latest Qwen-Image with improved realism and text rendering
-    - `Qwen-Image-Layered` — Qwen-Image with layered generation for compositing
     - `wan2.7-image` — Alibaba Wan 2.7 image generation model
     - `wan2.7-image-pro` — Alibaba Wan 2.7 image Pro, enhanced quality
-    - `Kolors` — Kuaishou model, strong Chinese semantic understanding
     - `GLM-Image` — Zhipu AI multimodal image generation
     - `flux-1-schnell` — Black Forest Labs, ultra-fast (4 steps), Apache-2.0
-    - `FLUX.1-dev` — Black Forest Labs, high quality, flexible fine-tuning
-    - `FLUX_1-Krea-dev` — FLUX.1 variant optimized for image generation & editing
     - `FLUX.1-Kontext-dev` — FLUX.1 variant with contextual understanding
-    - `FLUX.2-dev` — Next-gen BFL model, strong text understanding and detail
     - `FLUX.2-klein-9B` — BFL 9B efficient model, fast inference
     - `FLUX.2-klein-4B` — BFL 4B lightweight, very fast
-    - `stable-diffusion-xl-base-1.0` — Stability AI SDXL, industry-leading creative generation
-    - `stable-diffusion-3.5-large-turbo` — SD 3.5 Turbo, high detail, fast
-    - `stable-diffusion-3-medium` — SD 3 Medium, improved prompt understanding
-    - `CogView4_6B` — Tsinghua/Zhipu, bilingual (Chinese & English), multi-object scenes
-    - `HiDream-I1-Full` — HiDream 17B open-source, industry-leading quality
     - `z-image-turbo` — Alibaba Z-Image Turbo, 8-step efficient generation (6B, Apache-2.0)
-    - `Z-Image` — Alibaba Z-Image full model, strong controllability and style coverage
     - `LongCat-Image` — Meituan LongCat, bilingual, excellent Chinese text rendering
+    - `flux-3-image-klein` — Black Forest Labs FLUX 3 Image lightweight variant
 
     Returns the generated image URL. Display it with markdown: `![Generated Image](URL)`
 
@@ -207,7 +155,7 @@ defmodule Exhub.MCP.Tools.ImageGen do
 
     field(:model, :string,
       description:
-        "Model to use. One of: gpt-image-2, qwen-image-2.0 (default), qwen-image-2.0-pro, Qwen-Image, Qwen-Image-2512, Qwen-Image-Layered, wan2.7-image, wan2.7-image-pro, Kolors, GLM-Image, flux-1-schnell, FLUX.1-dev, FLUX_1-Krea-dev, FLUX.1-Kontext-dev, FLUX.2-dev, FLUX.2-klein-9B, FLUX.2-klein-4B, stable-diffusion-xl-base-1.0, stable-diffusion-3.5-large-turbo, stable-diffusion-3-medium, CogView4_6B, HiDream-I1-Full, z-image-turbo, Z-Image, LongCat-Image"
+        "Model to use. One of: gpt-image-2, qwen-image-2.0 (default), qwen-image-2.0-pro, wan2.7-image, wan2.7-image-pro, GLM-Image, flux-1-schnell, FLUX.1-Kontext-dev, FLUX.2-klein-9B, FLUX.2-klein-4B, z-image-turbo, LongCat-Image, flux-3-image-klein"
     )
 
     field(:size, :string,
@@ -222,17 +170,17 @@ defmodule Exhub.MCP.Tools.ImageGen do
 
     field(:negative_prompt, :string,
       description:
-        "Elements to avoid in the generated image. Not supported by Kolors. Defaults to a standard quality-improvement negative prompt."
+        "Elements to avoid in the generated image. Only sent for models that support it. Defaults to a standard quality-improvement negative prompt."
     )
 
     field(:guidance_scale, {:either, {:integer, :float}},
       description:
-        "How closely the model follows the prompt (float). Not supported by qwen-image-2.0, qwen-image-2.0-pro, Qwen-Image, Qwen-Image-2512, Qwen-Image-Layered. Model defaults: wan2.7=7.5, Kolors=7.5, GLM-Image=1.5, flux-1-schnell=0.0, FLUX.1-dev=3.5, FLUX.2-dev=7.5, FLUX.2-klein=3.5, SD-XL=7.5, SD-3.5-turbo=1.0, SD-3-medium=7.0, CogView4=7.5, HiDream=7.0, z-image-turbo=3.5, Z-Image=5.0, LongCat=5.0"
+        "How closely the model follows the prompt (float). Not supported by qwen-image-2.0, qwen-image-2.0-pro, flux-3-image-klein. Model defaults: wan2.7=7.5, GLM-Image=1.5, flux-1-schnell=0.0, FLUX.1-Kontext=3.5, FLUX.2-klein=3.5, z-image-turbo=3.5, LongCat=5.0"
     )
 
     field(:num_inference_steps, :integer,
       description:
-        "Number of denoising steps (integer). Higher = better quality but slower. Model defaults: qwen-image-2.0=30, qwen-image-2.0-pro=30, Qwen-Image=30, Qwen-Image-Layered=30, wan2.7=30, Kolors=25, GLM-Image=30, flux-1-schnell=4, FLUX.1-dev=28, FLUX.2-dev=20, FLUX.2-klein=8, SD-XL=30, SD-3.5-turbo=8, SD-3-medium=28, CogView4=50, HiDream=50, z-image-turbo=8, Z-Image=28, LongCat=28"
+        "Number of denoising steps (integer). Higher = better quality but slower. Model defaults: qwen-image-2.0=30, qwen-image-2.0-pro=30, wan2.7=30, GLM-Image=30, flux-1-schnell=4, FLUX.1-Kontext=28, FLUX.2-klein=8, z-image-turbo=8, LongCat=28"
     )
 
     field(:n, :integer,
