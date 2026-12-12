@@ -281,6 +281,7 @@ defmodule Exhub.Application do
     case SecretVault.Config.fetch_from_current_env(:exhub) do
       {:ok, config} ->
         SecretVault.Storage.to_persistent_term(config)
+        Exhub.Redaction.Vault.refresh()
 
       {:error, reason} ->
         require Logger

@@ -134,6 +134,47 @@ added there only appears after a VM restart. The listener binds `127.0.0.1`
 only — the page echoes back whatever is pasted into it. Disable with
 `ui_enabled: false`, move it with `ui_port`.
 
+## Vault value masking (`Exhub.Redaction.Vault`)
+
+The detectors above know token *shapes*; they cannot recognise a key whose
+format they do not model. `Exhub.Redaction.Vault` closes that gap by masking the
+actual values stored in `SecretVault` — a port of envless's redactor.
+
+- **Match by value, not shape.** Every secret in the vault is an entry; a
+  response that contains one is rewritten to `[REDACTED:KEY]`. Values shorter
+  than `min_secret_len` are ignored so a username or short password cannot
+  rewrite ordinary output; keys listed in `exclude_keys` are never masked. A
+  vault can mix credentials with identifiers, so a value equal to the OS user,
+  login name or home-directory basename (a password that *is* the login name)
+  is also skipped — masking it would rewrite every path and hostname.
+- **Longest-first, one pass.** Entries are sorted longest-value-first, so a
+  secret that contains another is masked whole, and two placeholders can never
+  overlap. The placeholder does not contain the value, so masking is idempotent.
+- **Term-level, not JSON-level.** The mask walks the decoded tool result, so a
+  secret is matched against its raw bytes even when JSON would escape it. Map
+  keys are preserved and `image`/`audio` content parts are skipped so base64
+  payloads are never corrupted.
+- **Where it runs.** At the two `tools/call` exits:
+  `Exhub.MCP.ConcurrentToolDispatcher` (every `/…/mcp` endpoint and `/mcp-hub`)
+  and `Exhub.MCP.Hub.ProxyPlug` (virtual `/:group/mcp` routes). Error messages
+  are masked too.
+- **Cache.** Entries live in `:persistent_term`, rebuilt at boot
+  (`Exhub.Application.load_secrets/0`) and on
+  `Exhub.Router.Config.reload_from_scr/0`, so a response pays one lookup, not a
+  vault decrypt, and a rotated value is masked by its new bytes.
+
+```elixir
+config :exhub, Exhub.Redaction.Vault,
+  enabled: true,
+  min_secret_len: 12,
+  exclude_keys: []
+```
+
+Known gaps: a batched JSON-RPC request (list body) bypasses the dispatcher, and
+non-`tools/call` methods (`resources/read`, `prompts/get`) are built inside the
+Anubis session without a maskable boundary. Both are rare for the clients this
+server serves.
+
 ## Limits
 
 A text scanner, not a DLP engine or an OCR pipeline. It does not see PII inside
@@ -151,3 +192,7 @@ valid card number?" cannot be answered once the number is `[CARD_1]`.
 - `test/exhub/redaction/scrub_test.exs` — hint format, headers, error cap.
 - `test/exhub/proxy_plug_redaction_test.exs` — the proxy body path, the
   `x-exhub-pii-redaction: off` header, and byte-identical clean bodies.
+- `test/exhub/redaction/vault_test.exs` — vault-value masking: longest-first,
+  minimum length, idempotence, image/audio skip, exclusion.
+- `test/exhub/mcp/concurrent_tool_dispatcher_test.exs` — a tool result carrying
+  a stored value leaves the dispatcher as `[REDACTED:KEY]`.

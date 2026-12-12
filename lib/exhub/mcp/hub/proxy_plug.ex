@@ -208,7 +208,7 @@ defmodule Exhub.MCP.Hub.ProxyPlug do
     conn
     |> put_resp_content_type("application/json")
     |> put_resp_header(@session_header, session_id)
-    |> send_resp(200, Jason.encode!(response))
+    |> send_resp(200, response |> Exhub.Redaction.Vault.mask_term() |> Jason.encode!())
   end
 
   defp handle_post(conn, client_ref, group) do
@@ -335,7 +335,7 @@ defmodule Exhub.MCP.Hub.ProxyPlug do
     conn
     |> put_resp_content_type("application/json")
     |> put_resp_header(@session_header, session_id)
-    |> send_resp(200, Jason.encode!(response))
+    |> send_resp(200, response |> Exhub.Redaction.Vault.mask_term() |> Jason.encode!())
   end
 
   defp handle_get(conn, _client_ref, _group) do

@@ -752,6 +752,15 @@ Consequences:
 Calls are still *dispatched* through the single `ClientManager` GenServer, so its
 mailbox remains the front door — now O(1) per call instead of O(tool runtime).
 
+### Secret masking of tool results
+
+Every `tools/call` response is passed through `Exhub.Redaction.Vault` before it
+is encoded: values stored in `SecretVault` are replaced with `[REDACTED:KEY]` at
+the dispatcher (this section) and in `Exhub.MCP.Hub.ProxyPlug` for virtual
+`/:group/mcp` routes. See [PII Redaction → Vault value
+masking](redaction.md#vault-value-masking-exhubredactionvault) for the matching
+rules and the known gaps.
+
 ---
 
 ## Client Lifecycle States

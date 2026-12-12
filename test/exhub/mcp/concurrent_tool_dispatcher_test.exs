@@ -93,6 +93,40 @@ defmodule Exhub.MCP.ConcurrentToolDispatcherTest do
       assert conn.status == 200
       assert %{"error" => %{"code" => -32602}} = JSON.decode!(conn.resp_body)
     end
+
+    test "masks vault secret values in the tool result" do
+      previous = Application.get_env(:exhub, Exhub.Redaction.Vault)
+
+      Application.put_env(:exhub, Exhub.Redaction.Vault,
+        enabled: true,
+        min_secret_len: 4,
+        exclude_keys: []
+      )
+
+      Exhub.Redaction.Vault.load_entries([{"TOKEN", "secretvalue"}])
+
+      on_exit(fn ->
+        case previous do
+          nil -> Application.delete_env(:exhub, Exhub.Redaction.Vault)
+          value -> Application.put_env(:exhub, Exhub.Redaction.Vault, value)
+        end
+
+        :persistent_term.erase({Exhub.Redaction.Vault, :entries})
+      end)
+
+      session_id = "session-#{System.unique_integer([:positive])}"
+
+      assert {:handled, conn} =
+               ConcurrentToolDispatcher.maybe_handle(
+                 tools_call_conn(session_id, %{"text" => "secretvalue"}),
+                 server: EchoServer,
+                 request_timeout: 5_000
+               )
+
+      assert conn.resp_body |> JSON.decode!() |> get_in(["result", "content"]) == [
+               %{"type" => "text", "text" => "[REDACTED:TOKEN]"}
+             ]
+    end
   end
 
   defp tools_call_conn(session_id, arguments \\ %{"text" => "hello"}) do

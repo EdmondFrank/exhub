@@ -579,4 +579,12 @@ config :exhub, Exhub.MCP.WebTools.Proxy,
   enabled: true,
   shared_proxy_candidate: true
 
+# Mask values stored in SecretVault inside MCP tool responses (see
+# Exhub.Redaction.Vault). `min_secret_len` keeps short values (a username, an
+# URL) from rewriting ordinary output; `exclude_keys` opts a key out entirely.
+config :exhub, Exhub.Redaction.Vault,
+  enabled: true,
+  min_secret_len: 12,
+  exclude_keys: []
+
 import_config "#{config_env()}.exs"

@@ -3,6 +3,13 @@ import Config
 # Use a random available port during tests to avoid conflicts with a running dev instance.
 config :exhub, :port, 0
 
+# Keep tool-response secret masking deterministic. The repo ships a
+# priv/secret_vault, so a shell that exports SECRET_VAULT_PASSWORD would let a
+# test decrypt real values and mask them. The feature is exercised directly with
+# injected entries in test/exhub/redaction/vault_test.exs and end-to-end in the
+# dispatcher test, which re-enables it for the duration of one test.
+config :exhub, Exhub.Redaction.Vault, enabled: false
+
 # Keep Brain vault search deterministic and offline in tests: the Smart Decide
 # relevance filter is exercised directly (with an injected decider) in
 # test/exhub/mcp/brain/search/relevance_test.exs.

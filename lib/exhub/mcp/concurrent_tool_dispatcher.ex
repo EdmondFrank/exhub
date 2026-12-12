@@ -233,13 +233,21 @@ defmodule Exhub.MCP.ConcurrentToolDispatcher do
   # --- Reply helpers ---
 
   defp reply_result(conn, {:reply, result, _frame}, request_id, session_id) do
-    response = Message.build_response(result, request_id)
+    response =
+      result
+      |> Exhub.Redaction.Vault.mask_term()
+      |> Message.build_response(request_id)
+
     encoded = response |> Encoding.sanitize_utf8() |> JSON.encode!()
     send_response(conn, encoded, session_id)
   end
 
   defp reply_error(conn, %Error{} = error, request_id, session_id) do
-    error_map = Error.build_json_rpc(error, request_id)
+    error_map =
+      error
+      |> Error.build_json_rpc(request_id)
+      |> Exhub.Redaction.Vault.mask_term()
+
     encoded = error_map |> Encoding.sanitize_utf8() |> JSON.encode!()
     send_response(conn, encoded, session_id)
   end

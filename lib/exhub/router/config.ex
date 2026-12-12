@@ -585,6 +585,7 @@ defmodule Exhub.Router.Config do
             )
         end
 
+        Exhub.Redaction.Vault.refresh()
         Logger.info("[Router.Config] Reloaded API keys from SecretVault")
         :ok
 
