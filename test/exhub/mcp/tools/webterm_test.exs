@@ -51,9 +51,9 @@ defmodule Exhub.MCP.Tools.WebTermTest do
   describe "find_tab/2" do
     @listing """
     ✓ tab list
-      931804176 "AI 队友仪表盘" — https://gitee.com/ai-teammates/dashboard
-      931804396 "连接资产 - JumpServer 开源堡垒机" — https://jmsv5.autom.studio/ui/
-    * 931804463 "攻击分析主机" — https://jmsv5.autom.studio/luna/session/abc
+      931804176 "AI 队友仪表盘" — https://example.com/dashboard
+      931804396 "连接资产 - JumpServer 开源堡垒机" — https://jumpserver.example.internal/ui/
+    * 931804463 "攻击分析主机" — https://jumpserver.example.internal/luna/session/abc
     """
 
     test "matches by title substring" do

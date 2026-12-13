@@ -29,7 +29,9 @@ defmodule Exhub.MCP.Tools.ClickHouse do
   tool caps three ways: a LIMIT is appended to a LIMIT-less `SELECT`/`WITH`
   (`limit: false` opts out), the page slices rows before they cross the wire,
   and the rendered TSV is bounded by `max_rows`/`max_cols`/`max_bytes` with an
-  explicit truncation note.
+  explicit truncation note. The per-query budget stays under Chrome's 30 s
+  `eval` ceiling so a slow query reports its own timeout rather than the
+  extension's ("Timed out after 30 s; the step was abandoned").
   """
 
   alias Anubis.Server.Response
@@ -42,14 +44,22 @@ defmodule Exhub.MCP.Tools.ClickHouse do
   @default_max_cols 40
   @max_cols 200
   @default_max_bytes 12_000
-  @default_timeout_ms 30_000
-  @max_timeout_ms 600_000
+  # Chrome abandons a tab `eval` after 30 s ("Timed out after 30 s; the step was
+  # abandoned"), which reads as a browser fault. Keeping the page-side budget
+  # below that ceiling means the tool always reports its own, actionable
+  # timeout instead of the extension's.
+  @chrome_eval_ceiling_ms 30_000
+  @default_timeout_ms 20_000
+  @max_timeout_ms 25_000
   @default_cache_s 60
   @max_cache_s 900
 
   # Statements that cannot change data. Anything else needs `allow_writes: true`
   # because the ClickVisual endpoint runs as the shared prod user.
   @read_only ~w(select with show describe desc explain exists)
+
+  # A tab whose URL mentions either name is the console this tool drives.
+  @clickvisual_tab ~r/(clickvisual|clickhouse)/i
 
   @page_js ~S"""
   (function () {
@@ -180,6 +190,8 @@ defmodule Exhub.MCP.Tools.ClickHouse do
 
       out.id = id;
       out.instance = name;
+      out.sameInstance = (cache.lastInst === name);
+      cache.lastInst = name;
 
       if (C.mode === 'logs') {
         var p = new URLSearchParams(C.params || {});
@@ -253,8 +265,16 @@ defmodule Exhub.MCP.Tools.ClickHouse do
   @impl true
   def description do
     """
-    Run ClickHouse SQL through the Chrome tab's own ClickVisual session — one
-    call per query, exact rows, no screenshots and no vision.
+    Query ClickHouse through a Chrome tab's own ClickVisual console — one call
+    per query, exact rows, no screenshots and no vision. A task that mentions a
+    "ClickHouse studio" tab, ClickVisual, or log analysis on a clickhouse host
+    belongs here: it beats `chrome eval` + `snapshot` on the same tab.
+
+    **Start here:**
+    1. `run` your SQL — no `attach` needed; when the current tab is not
+       ClickVisual the tool selects the ClickVisual/ClickHouse tab and retries.
+    2. Unsure of a column? `columns` with `table: "db.table"` (page-cached).
+    3. Several cuts of one window? `batch` runs them in one round trip.
 
     The attached tab holds the signed-in session, so this tool calls
     ClickVisual's JSON API from inside the page (`POST /api/v1/instances/{id}/complete`)
@@ -268,6 +288,9 @@ defmodule Exhub.MCP.Tools.ClickHouse do
     - `instances` — ClickVisual instances (id, name, clusters, mode).
     - `tables` — database/table catalog with the ClickVisual `tid` each table
       needs for `logs` (`filter` is a substring match).
+    - `columns` — column names and types for `table: "db.table"` (comma-separated
+      names, or `db.t_*` globs): the answer to an "unknown column" error, cached
+      in the page for 10 minutes.
     - `run` — execute `sql` and return compact TSV. This is the main action.
     - `batch` — `queries: [...]`, executed sequentially, all in one round trip.
     - `logs` — the console's log-library query by `tid`, with `kw` (filter),
@@ -276,6 +299,12 @@ defmodule Exhub.MCP.Tools.ClickHouse do
       `run_ui: true` also clicks the console's run button.
     - `read` — read the rendered result table out of the DOM (no API; fallback
       when the API is unavailable, e.g. a different ClickHouse UI).
+
+    **Speed:** keep queries cheap. Bound `timestamp` first, aggregate with
+    `toDate`/`toStartOfHour` rather than returning raw rows, prefer `uniq()` to
+    `uniqExact()` on wide columns, and avoid `groupUniqArray` over a wide
+    window. Above ~20 s a query cannot finish — Chrome abandons any tab `eval`
+    after 30 s — so narrow the window or split it with `batch`.
 
     **Notes:**
     - Read-only by default: `SELECT/WITH/SHOW/DESCRIBE/EXPLAIN` only. Anything
@@ -287,8 +316,10 @@ defmodule Exhub.MCP.Tools.ClickHouse do
       (12000) bound the reply; it states what was dropped.
     - Results are cached in the page for `cache_s` seconds (default 60,
       `0` disables) — re-reading the same query is free.
+    - The reply echoes `sql:` only when the tool rewrote the statement, and
+      repeats `instance:` only when it changed since the previous call.
     - Not signed in shows up as an explicit error; log in in that tab, then
-      `attach` again.
+      retry.
     - Columns come back in ClickVisual's serialization order (alphabetical), not
       the SELECT order — the TSV header names them, so read by name.
     """
@@ -297,7 +328,7 @@ defmodule Exhub.MCP.Tools.ClickHouse do
   schema do
     field(:action, {:required, :string},
       description:
-        "\"tabs\" | \"attach\" | \"instances\" | \"tables\" | \"run\" | \"batch\" | \"logs\" | \"editor\" | \"read\""
+        "\"tabs\" | \"attach\" | \"instances\" | \"tables\" | \"columns\" | \"run\" | \"batch\" | \"logs\" | \"editor\" | \"read\""
     )
 
     field(:sql, :string,
@@ -311,11 +342,16 @@ defmodule Exhub.MCP.Tools.ClickHouse do
 
     field(:instance, :string,
       description:
-        "ClickVisual instance name (e.g. \"clickhouse-prod\") or id; resolves by name, defaults to the first instance"
+        "ClickVisual instance name (e.g. \"clickhouse-main\") or id; resolves by name, defaults to the first instance"
     )
 
     field(:tab, :string,
-      description: "action \"attach\": tab id (e.g. 931816012) or a substring of the tab title"
+      description:
+        "action \"attach\": tab id (e.g. 931816012) or a substring of the tab title; omit to pick the ClickVisual/ClickHouse tab"
+    )
+
+    field(:table, :string,
+      description: "action \"columns\": \"db.table\", comma-separated names, or a \"db.t_*\" glob"
     )
 
     field(:tid, :integer,
@@ -397,6 +433,7 @@ defmodule Exhub.MCP.Tools.ClickHouse do
     simple_payload(tables_js(Map.get(params, :filter)), "tables")
   end
 
+  defp dispatch(%{action: "columns"} = params), do: columns_action(params)
   defp dispatch(%{action: "run"} = params), do: run_action(params)
   defp dispatch(%{action: "batch"} = params), do: batch_action(params)
   defp dispatch(%{action: "logs"} = params), do: logs_action(params)
@@ -405,31 +442,69 @@ defmodule Exhub.MCP.Tools.ClickHouse do
   defp dispatch(%{action: action}), do: {:error, "unknown action: #{inspect(action)}"}
   defp dispatch(_), do: {:error, "`action` is required"}
 
+  # `tab` may be an id, a title substring, or nil — nil means "the ClickVisual
+  # tab", so a fresh session needs no `tab list` of its own.
   defp attach(tab) do
-    tab = tab || ""
+    needle = String.trim(tab || "")
 
     with {:ok, listing} <- ChromeTab.text("tab list"),
-         id when is_binary(id) <-
-           ChromeTab.find_tab(listing, tab) || {:error, "no tab matching #{inspect(tab)}"},
+         {:ok, id} <- pick_tab(listing, needle),
          {:ok, _} <- ChromeTab.select_tab(id),
          {:ok, page} <- eval_page(@page_js) do
       {:ok, "attached to tab #{id} (#{page["host"]}#{page["path"]}, mode: #{page["mode"]})"}
     else
       {:error, reason} -> {:error, reason}
-      _ -> {:error, "no tab matching #{inspect(tab)}"}
+      _ -> {:error, no_tab(needle)}
     end
   end
+
+  defp pick_tab(listing, "") do
+    case auto_tab_id(listing) do
+      nil -> {:error, no_tab("")}
+      id -> {:ok, id}
+    end
+  end
+
+  defp pick_tab(listing, needle) do
+    case ChromeTab.find_tab(listing, needle) do
+      nil -> {:error, no_tab(needle)}
+      id -> {:ok, id}
+    end
+  end
+
+  defp auto_tab_id(listing) do
+    listing
+    |> String.split("\n")
+    |> Enum.find_value(fn line ->
+      if Regex.match?(@clickvisual_tab, line) do
+        case Regex.run(~r/^\s*\*?\s*(\d{5,})\b/, line) do
+          [_, id] -> id
+          _ -> nil
+        end
+      end
+    end)
+  end
+
+  defp no_tab(""),
+    do:
+      "no ClickVisual/ClickHouse tab found — pass tab: \"<id or title>\" (action \"tabs\" lists them)"
+
+  defp no_tab(needle), do: "no tab matching #{inspect(needle)} (action \"tabs\" lists them)"
 
   defp run_action(params) do
     with {:ok, sql} <- require_sql(params),
          {:ok, sql} <- guard_sql(sql, allow_writes?(params)) do
-      {sql, limit} = apply_limit(sql, clamp_rows(Map.get(params, :max_rows)), limit?(params))
+      {final, limit} = apply_limit(sql, clamp_rows(Map.get(params, :max_rows)), limit?(params))
 
-      with {:ok, text} <- exec_queries([sql], params, [limit]) do
-        {:ok, maybe_show(text, sql, params)}
+      with {:ok, text} <- exec_queries([final], params, [entry_meta(final, sql, limit)]) do
+        {:ok, maybe_show(text, final, params)}
       end
     end
   end
+
+  # What the reply needs to know about one statement: whether the input was
+  # rewritten (only then is echoing `sql:` worth its tokens) and the applied cap.
+  defp entry_meta(final, original, limit), do: %{limit: limit, changed: final != original}
 
   defp batch_action(params) do
     queries = Map.get(params, :queries) || []
@@ -438,8 +513,8 @@ defmodule Exhub.MCP.Tools.ClickHouse do
       {:error, "`queries` is required (a list of SQL statements)"}
     else
       with {:ok, prepared} <- prepare_all(queries, params) do
-        {sqls, limits} = Enum.unzip(prepared)
-        exec_queries(sqls, params, limits)
+        {sqls, metas} = Enum.unzip(prepared)
+        exec_queries(sqls, params, metas)
       end
     end
   end
@@ -461,7 +536,22 @@ defmodule Exhub.MCP.Tools.ClickHouse do
         "params" => log_query(tid, params)
       }
 
-      render_payload(eval_page(client_js(cfg)), [nil], params)
+      render_payload(eval_page(client_js(cfg)), [%{limit: nil, changed: false}], params)
+    end
+  end
+
+  # Column names and types come straight from `system.columns`, so an "unknown
+  # column" answer costs one query and is cached in the page for 10 minutes.
+  defp columns_action(params) do
+    target = Map.get(params, :table) || Map.get(params, :filter) || ""
+
+    with {:ok, sql} <- columns_sql(target) do
+      params =
+        params
+        |> Map.put(:max_rows, max(clamp_rows(Map.get(params, :max_rows)), 1_000))
+        |> Map.put(:cache_s, max(clamp_cache(Map.get(params, :cache_s)), 600))
+
+      exec_queries([sql], params, [%{limit: nil, changed: false}])
     end
   end
 
@@ -498,7 +588,7 @@ defmodule Exhub.MCP.Tools.ClickHouse do
 
   # --- Query execution ---
 
-  defp exec_queries(queries, params, limits) do
+  defp exec_queries(queries, params, metas) do
     cfg = %{
       "mode" => "complete",
       "instance" => Map.get(params, :instance),
@@ -509,31 +599,58 @@ defmodule Exhub.MCP.Tools.ClickHouse do
       "queries" => Enum.map(queries, &%{"sql" => &1})
     }
 
-    render_payload(eval_page(client_js(cfg)), limits, params)
+    case eval_page(client_js(cfg)) do
+      {:error, reason} = error ->
+        # A tab that is not ClickVisual fails the instance lookup (`http 404`);
+        # select the console tab and retry once instead of making the caller
+        # discover that it had to.
+        if needs_attach?(reason) do
+          with {:ok, _} <- attach(nil) do
+            render_payload(eval_page(client_js(cfg)), metas, params)
+          end
+        else
+          error
+        end
+
+      payload ->
+        render_payload(payload, metas, params)
+    end
   end
 
-  defp render_payload({:error, reason}, _limits, _params), do: {:error, reason}
+  defp needs_attach?(reason) when is_binary(reason) do
+    String.contains?(reason, "instance list http 404") or
+      String.contains?(reason, "instance list http 400")
+  end
 
-  defp render_payload({:ok, payload}, limits, params) do
+  defp needs_attach?(_), do: false
+
+  defp render_payload({:error, reason}, _metas, _params), do: {:error, reason}
+
+  defp render_payload({:ok, payload}, metas, params) do
     entries = Map.get(payload, "queries") || []
     instance = Map.get(payload, "instance") || "unknown"
+    instance_line = unless Map.get(payload, "sameInstance") == true, do: "instance: " <> instance
 
     case entries do
       [entry] when is_map(entry) ->
         case Map.get(entry, "error") do
-          nil -> {:ok, format_entry(entry, instance, Enum.at(limits, 0), params)}
-          err -> {:error, "ClickHouse error: " <> to_string(err)}
+          nil ->
+            {:ok,
+             join_lines([instance_line, entry_block(entry, Enum.at(metas, 0), params, :single)])}
+
+          err ->
+            {:error, join_lines(["ClickHouse error: " <> compact_error(err), error_hint(err)])}
         end
 
       list when is_list(list) and list != [] ->
-        {:ok,
-         list
-         |> Enum.with_index()
-         |> Enum.map(fn {entry, index} ->
-           "--- query #{index + 1} ---\n" <>
-             format_entry(entry, instance, Enum.at(limits, index), params)
-         end)
-         |> Enum.join("\n\n")}
+        blocks =
+          list
+          |> Enum.with_index(1)
+          |> Enum.map(fn {entry, index} ->
+            entry_block(entry, Enum.at(metas, index - 1), params, {:batch, index})
+          end)
+
+        {:ok, join_lines([instance_line | blocks], "\n\n")}
 
       _ ->
         {:error, "the attached tab returned no query results"}
@@ -542,9 +659,9 @@ defmodule Exhub.MCP.Tools.ClickHouse do
 
   defp eval_page(js) do
     case ChromeTab.eval_js(js) do
-      {:ok, %{"error" => error}} when is_binary(error) -> {:error, error}
+      {:ok, %{"error" => error}} when is_binary(error) -> {:error, normalize_error(error)}
       {:ok, payload} -> {:ok, payload}
-      {:error, reason} -> {:error, reason}
+      {:error, reason} -> {:error, normalize_error(reason)}
     end
   end
 
@@ -558,8 +675,12 @@ defmodule Exhub.MCP.Tools.ClickHouse do
     queries
     |> Enum.reduce_while({:ok, []}, fn sql, {:ok, acc} ->
       case guard_sql(sql, writes?) do
-        {:ok, guarded} -> {:cont, {:ok, [apply_limit(guarded, max_rows, enforce?) | acc]}}
-        {:error, reason} -> {:halt, {:error, reason}}
+        {:ok, guarded} ->
+          {final, limit} = apply_limit(guarded, max_rows, enforce?)
+          {:cont, {:ok, [{final, entry_meta(final, guarded, limit)} | acc]}}
+
+        {:error, reason} ->
+          {:halt, {:error, reason}}
       end
     end)
     |> case do
@@ -583,29 +704,46 @@ defmodule Exhub.MCP.Tools.ClickHouse do
 
   # --- Reply formatting ---
 
-  defp format_entry(entry, instance, limit, params) do
+  # One block per statement. `:single` keeps the readable header; `{:batch, n}`
+  # collapses it to one line so a 5-query batch does not spend 10 lines on
+  # metadata. The `sql:` echo appears only when the tool rewrote the statement.
+  defp entry_block(entry, meta, params, mode) do
     sql = entry["query"] || entry["sql"] || ""
+    meta = meta || %{}
+    sql_line = if meta[:changed], do: "sql: " <> short(sql), else: nil
 
-    if entry["error"] do
-      "status: error\nsql: #{short(sql)}\n--- error ---\n#{entry["error"]}"
-    else
-      {tsv, meta} = render_tsv(entry["cols"] || [], entry["rows"] || [], render_opts(params))
+    case Map.get(entry, "error") do
+      nil ->
+        {tsv, rmeta} = render_tsv(entry["cols"] || [], entry["rows"] || [], render_opts(params))
 
-      [
-        "status: ok",
-        "ms: #{entry["ms"]}",
-        "rows: #{meta[:total]}",
-        "instance: #{instance}",
-        "sql: " <> short(sql),
-        line_if(limit, "limit: #{limit} (enforced — the query had no LIMIT)"),
-        line_if(entry["cached"] == true, "cached: yes (page-side result cache)"),
-        line_if(entry["count"] != nil, "count: #{entry["count"]}"),
-        line_if(entry["cost"] != nil, "cost: #{entry["cost"]}"),
-        "--- tsv ---",
-        blank_or(tsv)
-      ]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.join("\n")
+        head =
+          case mode do
+            {:batch, index} ->
+              "--- query #{index}: ok, #{entry["ms"]} ms, #{rmeta[:total]} rows ---"
+
+            :single ->
+              ["status: ok", "ms: #{entry["ms"]}", "rows: #{rmeta[:total]}"]
+          end
+
+        join_lines([
+          head,
+          sql_line,
+          line_if(meta[:limit], "limit: #{meta[:limit]} (enforced — the query had no LIMIT)"),
+          line_if(entry["cached"] == true, "cached: yes (page-side result cache)"),
+          line_if(entry["count"] != nil, "count: #{entry["count"]}"),
+          line_if(entry["cost"] != nil, "cost: #{entry["cost"]}"),
+          "--- tsv ---",
+          blank_or(tsv)
+        ])
+
+      err ->
+        head =
+          case mode do
+            {:batch, index} -> "--- query #{index}: error ---"
+            :single -> "status: error"
+          end
+
+        join_lines([head, sql_line, "--- error ---", compact_error(err), error_hint(err)])
     end
   end
 
@@ -651,6 +789,145 @@ defmodule Exhub.MCP.Tools.ClickHouse do
 
     text = Enum.join(notes ++ [body], "\n") |> String.trim_trailing()
     {text, %{total: length(rows), shown: length(kept), cols: length(shown_cols)}}
+  end
+
+  # --- Diagnostics ---
+
+  @doc "The page-side per-query budget in ms (kept under Chrome's eval ceiling)."
+  @spec timeout_default() :: pos_integer()
+  def timeout_default, do: @default_timeout_ms
+
+  @doc "The largest accepted per-query budget in ms."
+  @spec timeout_max() :: pos_integer()
+  def timeout_max, do: @max_timeout_ms
+
+  @doc """
+  Turns a browser-layer failure into something an agent can act on.
+
+  Chrome abandons a tab `eval` after 30 s and the extension reports it as a bare
+  `Timed out after 30 s; the step was abandoned` — indistinguishable from a
+  broken tab, and it says nothing about the query. Naming the ceiling and the
+  way out is the whole point.
+  """
+  @spec normalize_error(term()) :: String.t()
+  def normalize_error(reason) do
+    text = to_string(reason)
+
+    if Regex.match?(~r/timed out after/i, text) or String.contains?(text, "TimeoutExceeded") do
+      "the tab did not answer within Chrome's #{div(@chrome_eval_ceiling_ms, 1000)} s eval ceiling — " <>
+        timeout_hint()
+    else
+      text
+    end
+  end
+
+  @doc "Advice for a query that exceeded its time budget."
+  @spec timeout_hint() :: String.t()
+  def timeout_hint do
+    "hint: narrow the timestamp window, aggregate with toStartOfHour/toDate, " <>
+      "use uniq() instead of uniqExact(), or split the window with action \"batch\""
+  end
+
+  @doc """
+  Trimmed error text.
+
+  ClickVisual echoes the whole failing statement inside
+  `while processing query: '…'`, which costs a kilobyte and says nothing the
+  caller did not just write.
+  """
+  @spec compact_error(term()) :: String.t()
+  def compact_error(err) do
+    text = err |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
+
+    text =
+      case String.split(text, "while processing query", parts: 2) do
+        [head, _] -> String.trim(head)
+        [head] -> head
+      end
+
+    if String.length(text) > 300, do: String.slice(text, 0, 300) <> "…", else: text
+  end
+
+  @doc """
+  A one-line next step for a ClickHouse error, or `nil` when there is none.
+
+  Keeps a failed call self-correcting instead of costing a round trip to find
+  out which column or table actually exists.
+  """
+  @spec error_hint(term()) :: String.t() | nil
+  def error_hint(err) do
+    text = to_string(err)
+
+    cond do
+      String.contains?(text, "Missing columns") or String.contains?(text, "UNKNOWN_IDENTIFIER") ->
+        "hint: action \"columns\" with table \"db.table\" lists the real column names"
+
+      String.contains?(text, "Unknown table") or String.contains?(text, "doesn't exist") ->
+        "hint: action \"tables\" (filter) lists the database.table names"
+
+      String.contains?(text, "timed out") or String.contains?(text, "TIMEOUT_EXCEEDED") ->
+        timeout_hint()
+
+      String.contains?(text, "Memory limit") or String.contains?(text, "TOO_MANY_ROWS") ->
+        "hint: aggregate earlier (toDate/toStartOfHour), drop wide columns, or narrow the window"
+
+      true ->
+        nil
+    end
+  end
+
+  @doc """
+  Builds the `system.columns` lookup behind action `columns`.
+
+  Accepts `db.table`, a bare `table`, comma-separated names and `*` wildcards;
+  anything else is refused because the value is interpolated into SQL.
+  """
+  @spec columns_sql(term()) :: {:ok, String.t()} | {:error, String.t()}
+  def columns_sql(target) do
+    target = String.trim(to_string(target || ""))
+
+    cond do
+      target == "" ->
+        {:error,
+         "`table` is required — e.g. table: \"default.t_dist_access_logs_latest\" " <>
+           "(action \"tables\" lists names)"}
+
+      not Regex.match?(~r/^[A-Za-z0-9_.,* ]+$/, target) ->
+        {:error, "`table` may only contain letters, digits, _ . * , and spaces"}
+
+      true ->
+        conds =
+          target
+          |> String.split(",")
+          |> Enum.map(&String.trim/1)
+          |> Enum.reject(&(&1 == ""))
+          |> Enum.map(&column_cond/1)
+
+        {:ok,
+         "SELECT database, table, name, type FROM system.columns WHERE " <>
+           Enum.join(conds, " OR ") <> " ORDER BY database, table, name"}
+    end
+  end
+
+  defp column_cond(name) do
+    case String.split(name, ".", parts: 2) do
+      [db, table] -> "(" <> column_match(db, table) <> ")"
+      [table] -> column_match(nil, table)
+    end
+  end
+
+  defp column_match(db, table) do
+    table_cond =
+      if String.contains?(table, "*") do
+        "table LIKE '" <> String.replace(table, "*", "%") <> "'"
+      else
+        "table = '" <> table <> "'"
+      end
+
+    case db do
+      nil -> table_cond
+      db -> "database = '" <> db <> "' AND " <> table_cond
+    end
   end
 
   # --- SQL guards ---
@@ -956,6 +1233,14 @@ defmodule Exhub.MCP.Tools.ClickHouse do
   defp put_if(map, key, value), do: Map.put(map, key, value)
 
   defp line_if(condition, line), do: if(condition, do: line, else: nil)
+
+  defp join_lines(parts, sep \\ "\n") do
+    parts
+    |> List.flatten()
+    |> Enum.reject(&is_nil/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join(sep)
+  end
 
   defp blank_or(""), do: "(no rows)"
   defp blank_or(text), do: text

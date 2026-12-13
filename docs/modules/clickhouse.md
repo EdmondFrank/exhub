@@ -31,6 +31,20 @@ buffer: use the data channel the page itself uses, and skip the UI.
 
 The session cookie never leaves the browser — the BEAM holds no credentials.
 
+## What a real session showed
+
+The first production session to use the tool is also its design review. 73
+`clickhouse` calls, 10 failures, 4 timeouts, every reply structured:
+
+| symptom | measured | fix in this version |
+|---|---|---|
+| the agent hand-rolled `chrome eval` + `fetch` for **~30 calls** before trying the tool | 24% of the session; 5 of those were re-writing base64 in Lua | description now opens with the words an agent searches for, `run` auto-attaches, `columns` removes schema guessing |
+| a slow query died as `Timed out after 30 s; the step was abandoned` | 1 call, indistinguishable from a broken tab | per-query budget capped below Chrome's 30 s eval ceiling, and that error is normalised into query advice |
+| queries hit the tool's own budget | 4 of ~16 (25%); p50 8.3 s, p90 17.7 s | timeout message names the cost levers (`toStartOfHour`, `uniq`, `batch`) |
+| `code: 47, Missing columns: 'agent'` on the wrong table | 1 wasted call + 1 KB of echoed SQL in the error | `columns` action (`system.columns`, cached 10 min) + a hint on the error |
+| reply echoed `sql:` on every call | 73 calls, all identical to what the agent sent | echoed only when the tool rewrote the statement; `instance:` only when it changed |
+| `batch` never used although 12 queries shared one window | 12 sequential round trips | one-line-per-query headers make a batch cheaper to read than N calls |
+
 ## Reading: exact rows, no vision
 
 `run` returns the rows the API returned, rendered as TSV:
@@ -47,11 +61,12 @@ The session cookie never leaves the browser — the BEAM holds no credentials.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `action` | string | — | `tabs`, `attach`, `instances`, `tables`, `run`, `batch`, `logs`, `editor`, `read` |
+| `action` | string | — | `tabs`, `attach`, `instances`, `tables`, `columns`, `run`, `batch`, `logs`, `editor`, `read` |
 | `sql` | string | — | `run` / `editor`: the statement (may contain anything) |
 | `queries` | string[] | — | `batch`: statements run sequentially in one call |
-| `instance` | string | first | instance name (`clickhouse-prod`) or id |
-| `tab` | string | — | `attach`: tab id or title substring |
+| `instance` | string | first | instance name (`clickhouse-main`) or id |
+| `tab` | string | first ClickVisual tab | `attach`: tab id or title substring |
+| `table` | string | — | `columns`: `db.table`, several comma-separated, or a `db.t_*` glob |
 | `tid` | integer | — | `logs`: ClickVisual table id (`tables` finds it) |
 | `kw` | string | — | `logs`: filter expression |
 | `start` / `end` | integer | — | `logs`: window, unix seconds |
@@ -60,7 +75,7 @@ The session cookie never leaves the browser — the BEAM holds no credentials.
 | `max_rows` | integer | `100` (max 5000) | cap on rows returned |
 | `max_cols` | integer | `40` | cap on columns returned |
 | `max_bytes` | integer | `12000` | cap on the TSV size |
-| `timeout_ms` | integer | `30000` | per-query abort budget |
+| `timeout_ms` | integer | `20000` (max 25000) | per-query abort budget — stays under Chrome's 30 s `eval` ceiling |
 | `cache_s` | integer | `60` | page-side result cache TTL (`0` disables) |
 | `limit` | boolean | `true` | append `LIMIT` to a LIMIT-less read |
 | `allow_writes` | boolean | `false` | permit `INSERT`/`ALTER`/`DROP`/… |
@@ -79,27 +94,44 @@ The session cookie never leaves the browser — the BEAM holds no credentials.
 ```
 
 `attach` selects the tab and reports the page mode (`clickvisual`, `terminal`,
-`textarea`, `unknown`). `instances` and `tables` answer the two questions that
+`textarea`, `unknown`). Omit `tab` and it picks the first tab whose URL mentions
+ClickVisual or ClickHouse; `run`/`batch`/`columns` do that automatically when the
+selected tab is not the console (`instance list http 404`), so a fresh session
+needs no `tabs` call. `instances` and `tables` answer the two questions that
 used to need clicking through a tree: which cluster, and what `tid` a table has
 (the id `logs` needs).
+
+### `columns`
+
+```json
+{ "action": "columns", "table": "default.t_dist_access_logs_latest" }
+{ "action": "columns", "table": "default.t_dist_access_*grpc*" }
+```
+
+One `system.columns` query (`database, table, name, type`), cached in the page
+for 10 minutes, with `max_rows` lifted to 1 000 so a wide table still fits. This
+is the answer to `Missing columns` — and the error itself now says so.
 
 ### `run`
 
 ```json
-{ "action": "run", "sql": "SELECT count() FROM default.t_dist_nginx_access_latest WHERE timestamp > now() - INTERVAL 1 HOUR", "instance": "clickhouse-prod" }
+{ "action": "run", "sql": "SELECT count() FROM default.t_dist_nginx_access_latest WHERE timestamp > now() - INTERVAL 1 HOUR", "instance": "clickhouse-main" }
 ```
 
 ```
 status: ok
 ms: 145
 rows: 1
-instance: clickhouse-prod
-sql: SELECT count() FROM default.t_dist_nginx_access_latest WHERE timestamp > now() - INTERVAL 1 HOUR LIMIT 101
+instance: clickhouse-main
 limit: 101 (enforced — the query had no LIMIT)
 --- tsv ---
 count()
 42
 ```
+
+`sql:` appears only when the tool rewrote the statement (here the injected
+`LIMIT`), and `instance:` only when it differs from the previous call — both are
+tokens the caller already has.
 
 A server-side error comes back as the ClickHouse message, not a stack trace:
 
@@ -135,9 +167,9 @@ statement into the page so a human can watch):
   quote-safe, no typing — and `run_ui: true` clicks the console's run button;
 - `read` scrapes the rendered result table as TSV (no API, no vision).
 
-## Benchmark (ClickVisual on `clickhouse.autom.studio`, 2026-12-13)
+## Benchmark (ClickVisual on `clickhouse.example.internal`, 2026-12-13)
 
-Same query through both paths, `clickhouse-prod`, instance id 1:
+Same query through both paths, `clickhouse-main`, instance id 1:
 
 | | `run` (API in the tab) | console path (`snapshot -i` → click → `get text`) |
 |---|---|---|
@@ -162,7 +194,9 @@ the same data.
 | `not signed in in this tab (log in, then re-attach)` | session expired | log in in that tab, `attach` again |
 | `ClickHouse error: … code: 81 …` | the SQL is wrong | fix the SQL; `tables` lists real names |
 | `no instance named X (available: …)` | typo in `instance` | use one of the listed names or drop the param |
-| `timed out after Nms` | query longer than `timeout_ms` | raise it, or narrow the window / add a filter |
+| `timed out after Nms` + hint | query longer than `timeout_ms` | narrow the window, `toStartOfHour`, `uniq()` not `uniqExact()`, or split with `batch` |
+| `the tab did not answer within Chrome's 30 s eval ceiling` | the whole `eval` died, not just the fetch | same as above — the ceiling is Chrome's, `timeout_ms` cannot lift it |
+| `code: 47 … Missing columns` + hint | guessed a column | `columns` with `table: "db.table"` |
 | `refusing to run a mutating statement` | write without `allow_writes` | pass `allow_writes: true` only if intended |
 | `…(truncated: showing 100 of 900 rows)` | `max_rows` cap | raise `max_rows`, or aggregate server-side (`count()`) |
 | `cached: yes` on a reply | page-side cache still fresh | `cache_s: 0` for a fresh read |

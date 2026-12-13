@@ -187,4 +187,83 @@ defmodule Exhub.MCP.Tools.ClickHouseTest do
       assert text == "a\tb\n1\t\\N"
     end
   end
+
+  describe "timeouts" do
+    test "the default budget stays under Chrome's 30 s eval ceiling" do
+      assert ClickHouse.timeout_default() < 25_000
+      assert ClickHouse.timeout_max() < 30_000
+      assert ClickHouse.timeout_default() <= ClickHouse.timeout_max()
+    end
+  end
+
+  describe "normalize_error/1" do
+    test "names the eval ceiling and the way out for a browser timeout" do
+      message =
+        ClickHouse.normalize_error(
+          "chrome upstream error: \"✗ step 1: eval --max all … — Timed out after 30 s; the step was abandoned\""
+        )
+
+      assert message =~ "30 s eval ceiling"
+      assert message =~ "toStartOfHour"
+    end
+
+    test "passes anything else through" do
+      assert ClickHouse.normalize_error("not signed in in this tab (log in, then re-attach)") ==
+               "not signed in in this tab (log in, then re-attach)"
+    end
+  end
+
+  describe "compact_error/1" do
+    test "drops the statement ClickHouse echoes back" do
+      err =
+        "code: 47, message: Missing columns: 'agent' while processing query: 'SELECT agent FROM t'"
+
+      assert ClickHouse.compact_error(err) == "code: 47, message: Missing columns: 'agent'"
+    end
+
+    test "flattens and truncates a long error" do
+      assert ClickHouse.compact_error(String.duplicate("x", 500)) |> String.length() <= 301
+    end
+  end
+
+  describe "error_hint/1" do
+    test "points an unknown column at the columns action" do
+      assert ClickHouse.error_hint("code: 47, message: Missing columns: 'agent'") =~
+               "action \"columns\""
+    end
+
+    test "reuses the timeout advice" do
+      assert ClickHouse.error_hint("timed out after 20000ms") == ClickHouse.timeout_hint()
+    end
+
+    test "is nil when the error needs no advice" do
+      assert ClickHouse.error_hint("code: 62, message: Syntax error") == nil
+    end
+  end
+
+  describe "columns_sql/1" do
+    test "builds a database-qualified lookup" do
+      assert {:ok, sql} = ClickHouse.columns_sql("default.t_dist_access_logs_latest")
+      assert sql =~ "FROM system.columns"
+      assert sql =~ "database = 'default' AND table = 't_dist_access_logs_latest'"
+      assert sql =~ "ORDER BY database, table, name"
+    end
+
+    test "accepts a bare table, a glob and a comma-separated list" do
+      assert {:ok, sql} = ClickHouse.columns_sql("t_dist_access_*")
+      assert sql =~ "table LIKE 't_dist_access_%'"
+
+      assert {:ok, sql} = ClickHouse.columns_sql("default.a, other.b")
+      assert sql =~ "(database = 'default' AND table = 'a')"
+      assert sql =~ "(database = 'other' AND table = 'b')"
+    end
+
+    test "refuses an empty or unsafe target" do
+      assert {:error, message} = ClickHouse.columns_sql("")
+      assert message =~ "`table` is required"
+
+      assert {:error, _} = ClickHouse.columns_sql("t; DROP TABLE x")
+      assert {:error, _} = ClickHouse.columns_sql("t' OR 1=1 --")
+    end
+  end
 end
