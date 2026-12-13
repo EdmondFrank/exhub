@@ -140,6 +140,11 @@ defmodule Exhub.Application do
        transport: :streamable_http,
        request_timeout: 600_000,
        session_idle_timeout: 86_400_000 * 365},
+      # MCP ClickHouse Server (run SQL through a Chrome tab's ClickVisual session)
+      {Exhub.MCP.ClickHouseServer,
+       transport: :streamable_http,
+       request_timeout: 600_000,
+       session_idle_timeout: 86_400_000 * 365},
       # MCP Listen Server (audio transcription via Gitee AI / moark.com)
       {Exhub.MCP.ListenServer,
        transport: :streamable_http,

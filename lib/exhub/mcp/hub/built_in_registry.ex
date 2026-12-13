@@ -34,6 +34,7 @@ defmodule Exhub.MCP.Hub.BuiltInRegistry do
     "doc-extract" => Exhub.MCP.DocExtractServer,
     "look" => Exhub.MCP.LookServer,
     "webterm" => Exhub.MCP.WebTermServer,
+    "clickhouse" => Exhub.MCP.ClickHouseServer,
     "todo" => Exhub.MCP.TodoServer,
     "desktop" => Exhub.MCP.DesktopServer,
     "agent" => Exhub.MCP.AgentServer,

@@ -49,13 +49,11 @@ defmodule Exhub.MCP.Tools.WebTerm do
   """
 
   alias Anubis.Server.Response
-  alias Exhub.MCP.Hub.ClientManager
+  alias Exhub.ChromeTab
   alias Exhub.MCP.Tools.Look
 
   use Anubis.Server.Component, type: :tool
 
-  @chrome_server "chrome"
-  @chrome_tool "browser"
   @shot_path "/tmp/webterm_shot.jpg"
   @default_max_lines 40
   @default_timeout_s 60
@@ -316,20 +314,7 @@ defmodule Exhub.MCP.Tools.WebTerm do
   def chunk(text, _size), do: [text]
 
   @doc false
-  def find_tab(listing, needle) do
-    needle = String.trim(needle)
-
-    listing
-    |> String.split("\n")
-    |> Enum.find_value(fn line ->
-      if needle != "" and String.contains?(line, needle) do
-        case Regex.run(~r/^\s*\*?\s*(\d{5,})\b/, line) do
-          [_, id] -> id
-          _ -> nil
-        end
-      end
-    end)
-  end
+  def find_tab(listing, needle), do: ChromeTab.find_tab(listing, needle)
 
   defp attach(tab) do
     with {:ok, listing} <- browser_text("tab list"),
@@ -428,13 +413,7 @@ defmodule Exhub.MCP.Tools.WebTerm do
   chunk of 100 lines can be wider than that on a 250-column terminal.
   """
   @spec eval_js(String.t()) :: {:ok, map()} | {:error, term()}
-  def eval_js(js) when is_binary(js) do
-    command = "eval --max all \"eval(atob('" <> Base.encode64(js) <> "'))\""
-
-    with {:ok, reply} <- browser_text(command) do
-      decode_payload(reply)
-    end
-  end
+  def eval_js(js) when is_binary(js), do: ChromeTab.eval_js(js)
 
   @doc """
   Decodes the chrome `eval` reply.
@@ -443,43 +422,7 @@ defmodule Exhub.MCP.Tools.WebTerm do
   line, so the payload is double-encoded: JSON string, then the actual object.
   """
   @spec decode_payload(String.t()) :: {:ok, map()} | {:error, String.t()}
-  def decode_payload(reply) when is_binary(reply) do
-    line =
-      reply
-      |> String.split("\n")
-      |> Enum.reject(&(String.trim(&1) == ""))
-      |> List.last()
-
-    cond do
-      is_nil(line) ->
-        {:error, "empty eval reply"}
-
-      String.starts_with?(String.trim(line), "…") and String.contains?(line, "cut at ") ->
-        {:error,
-         "eval reply was truncated by the browser extension: " <> String.slice(line, 0, 120)}
-
-      true ->
-        decode_json_line(line)
-    end
-  end
-
-  def decode_payload(_), do: {:error, "empty eval reply"}
-
-  defp decode_json_line(line) do
-    case Jason.decode(line) do
-      {:ok, inner} when is_binary(inner) ->
-        case Jason.decode(inner) do
-          {:ok, map} when is_map(map) -> {:ok, map}
-          _ -> {:error, "eval payload is not a JSON object: " <> String.slice(inner, 0, 120)}
-        end
-
-      {:ok, map} when is_map(map) ->
-        {:ok, map}
-
-      _ ->
-        {:error, "eval reply is not JSON: " <> String.slice(line, 0, 120)}
-    end
-  end
+  def decode_payload(reply), do: ChromeTab.decode_payload(reply)
 
   @doc """
   Finds the last `WTDONE<nonce> <exit_code>` line in `lines`.
@@ -977,50 +920,11 @@ defmodule Exhub.MCP.Tools.WebTerm do
     end
   end
 
-  defp screenshot do
-    case browser("screenshot") do
-      {:ok, blocks} ->
-        case Enum.find_value(blocks, &image_data/1) do
-          nil ->
-            {:error, "chrome upstream returned no image data for `screenshot`"}
-
-          data ->
-            case Base.decode64(data) do
-              {:ok, jpeg} ->
-                File.write!(@shot_path, jpeg)
-                {:ok, @shot_path}
-
-              :error ->
-                {:error, "could not base64-decode the screenshot"}
-            end
-        end
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp image_data(%{"data" => data}) when is_binary(data), do: data
-  defp image_data(%{data: data}) when is_binary(data), do: data
-  defp image_data(_), do: nil
+  defp screenshot, do: ChromeTab.screenshot(@shot_path)
 
   # --- Chrome upstream plumbing ---
 
-  defp browser_text(command) do
-    case browser(command) do
-      {:ok, blocks} ->
-        text =
-          blocks
-          |> Enum.map(&block_text/1)
-          |> Enum.reject(&is_nil/1)
-          |> Enum.join("\n")
-
-        if text == "", do: {:ok, "(no text reply)"}, else: {:ok, text}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
+  defp browser_text(command), do: ChromeTab.text(command)
 
   @doc """
   Extracts the value returned by an `eval` command.
@@ -1028,47 +932,7 @@ defmodule Exhub.MCP.Tools.WebTerm do
   The chrome DSL echoes the command first and prints the JSON-encoded result on
   the following line, so the echoed JS must never be inspected.
   """
-  def eval_result(reply) when is_binary(reply) do
-    reply
-    |> String.split("\n")
-    |> Enum.reject(&(String.trim(&1) == ""))
-    |> List.last()
-    |> Kernel.||("")
-    |> String.trim()
-    |> String.trim("\"")
-  end
-
-  def eval_result(_), do: ""
-
-  defp block_text(%{"type" => "text", "text" => t}), do: t
-  defp block_text(%{type: "text", text: t}), do: t
-  defp block_text(%{"text" => t}) when is_binary(t), do: t
-  defp block_text(_), do: nil
-
-  defp browser(command) do
-    case ClientManager.call_tool(@chrome_server, @chrome_tool, %{"commands" => command}) do
-      {:ok, %{"content" => blocks}} when is_list(blocks) ->
-        {:ok, blocks}
-
-      {:ok, %{content: blocks}} when is_list(blocks) ->
-        {:ok, blocks}
-
-      {:ok, other} when is_list(other) ->
-        {:ok, other}
-
-      {:ok, other} ->
-        {:error, "unexpected chrome reply: #{inspect(other, limit: 20)}"}
-
-      {:error, :server_not_found} ->
-        {:error, "chrome upstream server is not configured/enabled"}
-
-      {:error, :server_not_running} ->
-        {:error, "chrome upstream server is not running (extension paired?)"}
-
-      {:error, reason} ->
-        {:error, "chrome upstream error: #{inspect(reason)}"}
-    end
-  end
+  def eval_result(reply), do: ChromeTab.eval_result(reply)
 
   # --- misc ---
 
