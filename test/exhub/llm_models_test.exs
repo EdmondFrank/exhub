@@ -33,6 +33,13 @@ defmodule Exhub.LLMModelsTest do
       assert LLMModels.model_provider("MiniMax-M3.1-Flash") == :giteeai
       assert LLMModels.known_model?("MiniMax-M3.1-Flash")
     end
+
+    test "lists HY-MT3-7B verbatim — the exhub-translate default" do
+      assert "HY-MT3-7B" in LLMModels.giteeai_models()
+      assert LLMModels.model_provider("HY-MT3-7B") == :giteeai
+      assert LLMModels.known_model?("HY-MT3-7B")
+      refute "HY-MT3-7B" in LLMModels.minimax_models()
+    end
   end
 
   describe "minimax_models/0" do

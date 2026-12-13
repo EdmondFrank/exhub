@@ -1,5 +1,19 @@
 # Recent Enhancements
 
+## exhub-translate — HY-MT3-7B Default (was HY-MT2-30B-A3B)
+
+- **Change**: `:exhub, :translate_llm` now defaults to `openai/HY-MT3-7B` (Tencent Hunyuan MT3 7B on Moark, served over `/v1/chat/completions`); it drives both `exhub-translate-*` and `exhub-translate-fix-grammar`.
+- **Id casing**: `HY-MT3-7B` is listed in `giteeai_models/0` under the capitalised id that `GET https://api.moark.com/v1/models` reports, matching the `GLM-5.3-Flash` precedent — the token pool compares ids exactly, so a lowercase spelling would silently fall back to the non-pooled key.
+- **Compatibility**: `hy-mt2-30b-a3b` stays in the model list so an existing `EXHUB_TRANSLATE_LLM=openai/hy-mt2-30b-a3b` override keeps resolving instead of falling back to the default LLM.
+- **Modified Files**:
+  - `config/config.exs` — `:translate_llm` default
+  - `lib/exhub/llm_models.ex` — `HY-MT3-7B` in `giteeai_models/0`
+  - `priv/llm_models.default.json` — mirror synced
+  - `test/exhub/llm_models_test.exs` — verbatim-id coverage
+  - `docs/modules/translate.md` — default documented
+
+---
+
 ## Redaction — In-Band PII Scrubbing for LLM Traffic
 
 - **Feature**: `Exhub.Redaction` scrubs PII and secrets from every prompt that leaves the machine — emails, `+`-prefixed and local phone numbers, Luhn-valid card numbers, SSN/passport runs, and token shapes (`key=value`, `Bearer`, `sk-`/`ghp_`/`glpat-`/`AKIA…`) — replacing each with a stable numbered placeholder (`[EMAIL_1]`, `[CARD_2]`). Modelled on nullclaw's `redaction.zig`.

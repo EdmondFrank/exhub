@@ -11,8 +11,10 @@ Add the following to your Emacs configuration file (e.g., `~/.emacs.d/init.el`):
 
 ## Custom Translation Model
 
-By default, translations use the default LLM model configured for Exhub. A
-dedicated model can be assigned to the `exhub-translate` module:
+Translations use `openai/HY-MT3-7B` (Tencent Hunyuan MT3 7B on the
+Moark/Gitee AI catalog) by default — see `:exhub, :translate_llm` in
+`config/config.exs`. A different model can be assigned to the
+`exhub-translate` module:
 
 - **Config file** (`config.exs` / `runtime.exs` / env-specific config):
   ```elixir

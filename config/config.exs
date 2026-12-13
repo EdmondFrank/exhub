@@ -22,7 +22,7 @@ config :exhub,
 # config map (e.g. "codestral/codestral-latest"); nil (default) → the default
 # LLM model. Per-call override via opts[:llm] takes precedence.
 # Override in runtime.exs or via the EXHUB_TRANSLATE_LLM env var.
-config :exhub, :translate_llm, "openai/hy-mt2-30b-a3b"
+config :exhub, :translate_llm, "openai/HY-MT3-7B"
 
 # Obsidian vault path for the Brain MCP server.
 # Override in runtime.exs or environment-specific config.
