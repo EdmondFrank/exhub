@@ -1,5 +1,34 @@
 # Recent Enhancements
 
+## exhub-translate — Posframe Sized and Wrapped
+
+- **Change**: `exhub-translate-posframe` no longer passes the translation as posframe `:string`, which is measured as one long line and produced a frame as wide as the text. The text now goes into the buffer with `word-wrap'` on, and the frame is shown at an explicit width/height.
+- **Sizing**: width hugs the longest line, clamped by `exhub-translate-posframe-min-width` (24) and `exhub-translate-posframe-max-width` (80). Height is **measured by posframe** (`:max-height`, never `:height`): an arithmetic `string-width` estimate undercounted word-heavy text (11 computed vs 14 rendered for the same paragraph) because `word-wrap` breaks at word boundaries, and the extra lines were cut off.
+- **Overflow**: text taller than `exhub-translate-posframe-max-height` (80 lines, also capped to the parent frame) is shown in the `*Translation Results*` window instead of the frame — a child frame cannot scroll, so it would otherwise be silently clipped. Detected by comparing the posframe window's `window-end` with the end of the text; a very long translation skips the show-and-check round trip entirely.
+- **Verified in the running Emacs**: short CJK → 24×1; 161-column English → 80×3; 40 long words → 80×14 with `window-end` = `point-max` (was 80×11, clipped); 5892-character CJK → no frame, window shown.
+- **Modified Files**:
+  - `exhub-translate.el` — `exhub-translate-posframe-min-width`, `-max-width`, `-max-height`, `exhub-translate-posframe-width/1`, `-lines/2`, `-max-lines/0`, `exhub-translate-posframe--clipped-p/2`, rewritten `exhub-translate-show-translation-posframe/1`
+  - `docs/modules/translate.md` — posframe behavior documented
+
+---
+
+## exhub-translate — Immersive-Translate-Style Prompts
+
+- **Change**: `Exhub.Llm.Translate` prompts rewritten after Immersive Translate's public "AI Expert" prompt format (`immersive-translate/prompts`): the model is now addressed as a *native translator of the target language*, followed by a numbered rule list instead of the previous single-sentence role.
+- **Rules**: output only the translation (no preamble, notes, quotes, or code fences); preserve code, identifiers, paths, URLs, numbers, and format placeholders (`%s`, `{:ok, _}`, `${VAR}`); keep Markdown/HTML/org markup and translate only the prose; keep library/product/command names; preserve structure and sentence count; idiomatic rather than word-for-word; return the text unchanged when already in the target language.
+- **Language names**: `language_name/1` maps the codes the frontend sends (`ZH`, `zh-CN`, `zh_TW`, `EN`, …) to names (`Simplified Chinese`, `Traditional Chinese`, `English`), so the prompt names the target instead of echoing a code. Unknown values pass through, blanks default to English.
+- **Delimiter**: the payload is wrapped in `<<<`/`>>>` rather than a Markdown code fence, and the closing delimiter ends the prompt — HY-MT3-7B is a 7B MT model and echoes any trailing instruction (`>>>` plus "following the translation rules" in the output).
+- **Language pin**: `source_language/1` detects the input's script (Han/kana/Hangul) so `fix_grammar` states "The text is in Chinese — keep the answer in Chinese"; unpinned, the model answered an already-correct Chinese sentence in Japanese. The grammar input is delimited, not quoted, because a quoted input comes back wrapped in quotes.
+- **Context hint**: a `## Context` section carries the buffer name (`.rs` vs `.md` vs `*git-commit*`), the Emacs analogue of Immersive Translate's page-title/summary hint, wired from the buffer name the translate handler already receives. Ignored when blank.
+- **Fix grammar**: same format against editing rules — smallest change, no rewrite/paraphrase/shorten, code and placeholders intact, original language, unchanged output when already correct.
+- **Modified Files**:
+  - `lib/llm/translate.ex` — `system_prompt_for/1`, `user_prompt_for/3`, `fix_grammar_system_prompt/0`, `language_name/1`, `context_section/1`
+  - `lib/exhub/response_handlers/exhub_translate.ex` — passes `context: buffer_name`
+  - `test/exhub/llm/translate_test.exs` — prompt/`language_name` coverage (19 tests)
+  - `docs/modules/translate.md` — "Prompt Design" section
+
+---
+
 ## exhub-translate — HY-MT3-7B Default (was HY-MT2-30B-A3B)
 
 - **Change**: `:exhub, :translate_llm` now defaults to `openai/HY-MT3-7B` (Tencent Hunyuan MT3 7B on Moark, served over `/v1/chat/completions`); it drives both `exhub-translate-*` and `exhub-translate-fix-grammar`.

@@ -30,6 +30,52 @@ The value must be a model name from the Exhub `llms` config map (see
 configured name is not a valid LLM name — the default LLM model is used, so
 existing behavior is unchanged.
 
+## Prompt Design
+
+The prompts in `Exhub.Llm.Translate` follow the "AI Expert" prompt format of
+[Immersive Translate](https://github.com/immersive-translate/immersive-translate)
+(their prompt corpus is public in
+[immersive-translate/prompts](https://github.com/immersive-translate/prompts)).
+Three parts of that format are reproduced here:
+
+- **Native-translator framing.** The system prompt opens with "You are a
+  professional *{target language}* native translator who needs to fluently
+  translate text into *{target language}*", and the target arrives as a
+  language *name* (`Simplified Chinese`, `Traditional Chinese`, `English`, …)
+  rather than the code the frontend sends (`ZH`, `zh-TW`, `EN`) — see
+  `Translate.language_name/1`.
+- **A numbered rule list** — output only the translation (no preamble, no
+  notes, no wrapping quotes or code fences), preserve code, identifiers,
+  paths, URLs, numbers and format placeholders (`%s`, `{:ok, _}`, `${VAR}`),
+  keep Markdown/HTML/org markup while translating only the prose, keep
+  library/product/command names, preserve structure and sentence count, be
+  idiomatic rather than word-for-word, and return the text unchanged when it
+  is already in the target language.
+- **An explicit input delimiter that ends the prompt.** The payload sits
+  between `<<<` and `>>>` instead of a Markdown code fence, because translation
+  input is often code or a docstring and the fence would be read as part of it.
+  Nothing follows the closing delimiter: HY-MT3-7B is a 7B MT model and echoes
+  any trailing instruction into the translation (a stray `>>>` plus "following
+  the translation rules" appended to the output).
+
+A `## Context` section (the Emacs analogue of Immersive Translate's page-title
+/ page-summary hints) carries the buffer name — `lib/foo.rs`, `README.md`,
+`*git-commit*` — so terminology follows the subject matter. It is wired from
+`Exhub.ResponseHandlers.ExhubTranslate`, which already receives the buffer
+name, and is omitted when blank.
+
+`exhub-translate-fix-grammar` uses the same format against editing rules
+instead of translation rules: fix only real errors, smallest change, no
+rewrite/paraphrase/shorten, keep code and placeholders intact, respond in the
+original language, return the text unchanged when it is already correct.
+
+The grammar fixer also pins the answer to the input's script
+(`Translate.source_language/1`): unpinned, HY-MT3-7B answered an already
+correct Chinese sentence in Japanese. Han text is pinned to Chinese, kana to
+Japanese, Hangul to Korean; Latin text is left to the rule list. The input is
+delimited rather than quoted, since a quoted input comes back wrapped in
+quotes.
+
 ## Usage
 
 ### Insert Translations
@@ -55,3 +101,21 @@ existing behavior is unchanged.
 ### Posframe Translation
 
 - `exhub-translate-posframe`: Show translation in a posframe.
+
+The frame is sized to the translation instead of growing with it: the width
+hugs the longest line (clamped to `exhub-translate-posframe-min-width`, 24, and
+`exhub-translate-posframe-max-width`, 80 columns) and longer text **wraps** at
+that width — previously the text was passed as `:string`, which is measured as
+one long line, so a long translation produced a frame as wide as the screen.
+The height is measured by posframe itself — `:max-height` is passed, never
+`:height`. Wrapped lines cannot be counted from character widths: `word-wrap`
+breaks at word boundaries and leaves the tail of every line unused, so an
+arithmetic estimate undercounts word-heavy text (11 lines computed against 14
+rendered for the same paragraph) and cut the translation off.
+
+A translation taller than `exhub-translate-posframe-max-height` (80 lines, also
+capped to the parent frame) is shown in the `*Translation Results*` window
+instead of the frame — a child frame cannot scroll, so it would otherwise be
+clipped. That case is detected by comparing the posframe window's `window-end`
+with the end of the text. Both displays are dismissed by the next key press,
+and terminal Emacs (where posframe is unavailable) always uses the window.

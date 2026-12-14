@@ -58,6 +58,28 @@
 
 (defvar exhub-translate-default-style "origin"
   "The default translation style, which can be set to \"origin\", \"line\", \"camel\" or \"underline\".")
+
+(defcustom exhub-translate-posframe-min-width 24
+  "Minimum width of the translation posframe, in columns."
+  :type 'integer
+  :group 'exhub-translate)
+
+(defcustom exhub-translate-posframe-max-width 80
+  "Maximum width of the translation posframe, in columns.
+
+Translations wider than this wrap onto following lines instead of
+producing a frame as wide as the whole screen."
+  :type 'integer
+  :group 'exhub-translate)
+
+(defcustom exhub-translate-posframe-max-height 80
+  "Maximum height of the translation posframe, in lines.
+
+The frame also stops short of the parent frame's height, so the
+parent frame is usually the effective limit and a translation has to
+be taller than both before it is shown in a window instead."
+  :type 'integer
+  :group 'exhub-translate)
 ;;;;;;;;;;;;;;;;;;;;; Interactive functions ;;;;;;;;;;;;;;;;;;;;;
 (defun exhub-translate-insert (arg)
   (interactive "p")
@@ -128,27 +150,108 @@
 (defvar exhub-translate-posframe-buffer nil
   "Buffer used by the translation posframe, or nil if none is showing.")
 
+(defun exhub-translate-posframe-width (text)
+  "Return the posframe width in columns for TEXT.
+
+The frame hugs the longest line, clamped to
+`exhub-translate-posframe-min-width' and
+`exhub-translate-posframe-max-width': a one-word translation gets a
+compact frame, a paragraph wraps instead of running off the screen."
+  (let* ((lines (split-string (or text "") "\n"))
+         (longest (apply #'max 0 (mapcar #'string-width lines))))
+    (max exhub-translate-posframe-min-width
+         (min exhub-translate-posframe-max-width (+ longest 2)))))
+
+(defun exhub-translate-posframe-max-lines ()
+  "Return the tallest usable posframe, in lines.
+
+Limited by `exhub-translate-posframe-max-height' and by the parent
+frame, so the posframe never grows past the screen."
+  (max 1 (min exhub-translate-posframe-max-height
+              (max 1 (- (frame-height) 6)))))
+
+(defun exhub-translate-posframe-lines (text width)
+  "Return how many display lines TEXT occupies when wrapped at WIDTH columns.
+
+Lines are counted with `string-width', so CJK characters count as two
+columns and the count matches what `word-wrap' actually displays."
+  (let ((usable (max 10 (- width 3)))
+        (count 0))
+    (dolist (paragraph (split-string (or text "") "\n"))
+      (setq count (+ count (max 1 (/ (+ (string-width paragraph) usable -1) usable)))))
+    count))
+
 (defun exhub-translate-show-translation-posframe (text)
   "Show the translation TEXT, keeping it until a key is pressed.
 
 Uses a posframe in GUI Emacs; in TUI mode (terminals), where
 posframe cannot work, falls back to displaying TEXT in a dedicated
-buffer via `exhub-translate-show-translation-buffer'."
+buffer via `exhub-translate-show-translation-buffer'.
+
+The width comes from `exhub-translate-posframe-width', but the height
+is measured by posframe itself (`:max-height', never `:height'):
+wrapped lines cannot be counted from character widths, because
+`word-wrap' breaks at word boundaries and leaves the tail of every
+line unused. Text that hits `exhub-translate-posframe-max-lines' would
+be shown cut off — a child frame cannot scroll — so it goes to the
+buffer window instead."
   (if (posframe-workable-p)
       (let* ((translation-posframe-buffer-name "*Translation Results*")
-             (translation-posframe-buffer (get-buffer-create translation-posframe-buffer-name)))
-        ;; Replace any existing translation posframe.
-        (when (and exhub-translate-posframe-buffer
-                   (not (eq exhub-translate-posframe-buffer translation-posframe-buffer)))
-          (exhub-translate-hide-translation-posframe exhub-translate-posframe-buffer))
-        (setq exhub-translate-posframe-buffer translation-posframe-buffer)
-        (posframe-show
-         translation-posframe-buffer
-         :string text
-         :position (point))
-        ;; Do not auto-hide; dismiss when the user presses any key.
-        (add-hook 'pre-command-hook #'exhub-translate-hide-translation-posframe-on-key))
+             (translation-posframe-buffer (get-buffer-create translation-posframe-buffer-name))
+             (width (exhub-translate-posframe-width text))
+             (max-lines (exhub-translate-posframe-max-lines))
+             (frame nil))
+        (if (> (exhub-translate-posframe-lines text (max 10 (floor (* width 0.6))))
+               max-lines)
+            ;; Far beyond the cap: skip the show-and-check round trip, which
+            ;; would flash an oversized frame before falling back.
+            (exhub-translate-show-translation-buffer text)
+          ;; Replace any existing translation posframe.
+          (when (and exhub-translate-posframe-buffer
+                     (not (eq exhub-translate-posframe-buffer translation-posframe-buffer)))
+            (exhub-translate-hide-translation-posframe exhub-translate-posframe-buffer))
+          (setq exhub-translate-posframe-buffer translation-posframe-buffer)
+          ;; Fill the buffer instead of passing `:string': a string is measured
+          ;; as one long line, which made the frame as wide as the
+          ;; translation. In the buffer, `word-wrap' breaks it at the frame
+          ;; width instead.
+          (with-current-buffer translation-posframe-buffer
+            (let ((inhibit-read-only t))
+              (erase-buffer)
+              (insert text)
+              (goto-char (point-min))
+              (setq-local truncate-lines nil)
+              (setq-local word-wrap t)
+              (read-only-mode 1)))
+          (setq frame
+                (posframe-show
+                 translation-posframe-buffer
+                 :position (point)
+                 :width width
+                 ;; No `:height': posframe fits the frame to the rendered
+                 ;; text, which is the only exact wrap measurement.
+                 :max-height max-lines
+                 :internal-border-width 8))
+          (if (exhub-translate-posframe--clipped-p translation-posframe-buffer frame)
+              (progn
+                (posframe-delete translation-posframe-buffer)
+                (exhub-translate-show-translation-buffer text))
+            ;; Do not auto-hide; dismiss when the user presses any key.
+            (add-hook 'pre-command-hook
+                      #'exhub-translate-hide-translation-posframe-on-key))))
     (exhub-translate-show-translation-buffer text)))
+
+(defun exhub-translate-posframe--clipped-p (buffer frame)
+  "Return non-nil when FRAME shows only part of BUFFER's text.
+
+Posframe fits the frame height to the rendered content, so a short
+translation is never clipped; this detects the case where the text hit
+the height cap and would be shown cut off."
+  (let ((window (and (framep frame) (frame-live-p frame) (frame-root-window frame))))
+    (and (windowp window)
+         (with-current-buffer buffer
+           (let ((end (window-end window t)))
+             (and end (< end (point-max))))))))
 
 (defun exhub-translate-show-translation-buffer (text)
   "Display the translation TEXT in a dedicated buffer (TUI fallback).
