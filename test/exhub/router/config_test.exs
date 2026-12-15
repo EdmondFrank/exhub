@@ -435,7 +435,7 @@ defmodule Exhub.Router.ConfigTest do
     test "resolves Gitee AI upstream aliases" do
       assert Config.resolve_model_alias("deepseek-v4-flash") == "deepseek-v4-flash-0731"
       assert Config.resolve_model_alias("deepseek-v4-pro") == "deepseek-v4-pro-0813"
-      assert Config.resolve_model_alias("deepseek-v4.1-flash") == "deepseek-v4.1-flash-1017"
+      assert Config.resolve_model_alias("deepseek-v4.1-flash") == "deepseek-v4.1-flash-1214"
     end
 
     test "resolves MiniMax upstream model ids" do

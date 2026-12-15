@@ -81,7 +81,7 @@ defmodule Exhub.Router.Config do
   @giteeai_model_aliases %{
     "deepseek-v4-flash" => "deepseek-v4-flash-0731",
     "deepseek-v4-pro" => "deepseek-v4-pro-0813",
-    "deepseek-v4.1-flash" => "deepseek-v4.1-flash-1017"
+    "deepseek-v4.1-flash" => "deepseek-v4.1-flash-1214"
   }
 
   # MiniMax upstream model ids are capitalised while ExHub's canonical names
@@ -488,7 +488,7 @@ defmodule Exhub.Router.Config do
       "deepseek-v4-flash-0731"
 
       iex> Exhub.Router.Config.resolve_model_alias("deepseek-v4.1-flash")
-      "deepseek-v4.1-flash-1017"
+      "deepseek-v4.1-flash-1214"
 
       iex> Exhub.Router.Config.resolve_model_alias("deepseek-v3")
       "deepseek-v3"
