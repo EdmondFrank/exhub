@@ -47,6 +47,20 @@ Connector host data (inventory tuple or `group_data/`):
 - A process-wide gevent lock plus `attach` before every transaction keeps
   parallel greenlets from interleaving in the shared browser tab.
 
+## Copying local files
+
+`files.put` / `files.template` work through the connector's chunked base64
+`put_file` (one paste+run round trip per `webterm_chunk_size` bytes):
+
+```sh
+# examples/upload_env.py uploads configures/.env -> /opt/app/.env (mode 600)
+pyinfra @webterm/prod-web-1 -y examples/upload_env.py
+```
+
+`src` is resolved relative to the directory `pyinfra` is invoked from. The
+file's bytes pass through the browser terminal as base64 (visible in its
+scrollback), so only upload secrets to a trusted session/tab.
+
 ## Limitations
 
 - One browser terminal is serialized: deploy speed is bounded by the terminal
