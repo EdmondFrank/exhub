@@ -67,7 +67,7 @@ that changed shape.
 | `action` | string | ✓ | — | `tabs`, `attach`, `paste`, `run`, `keys`, `read` |
 | `command` | string | | — | `run`: shell command (may contain anything) |
 | `text` | string | | — | `paste`: raw text to inject |
-| `tab` | string | | — | `attach`: tab id or a title substring, e.g. `攻击分析主机` |
+| `tab` | string | | — | `attach`: tab id or a title substring, e.g. `prod-web-1` |
 | `keys` | string | | — | `keys`: chord, e.g. `Control+c`, `Enter` |
 | `enter` | boolean | | `false` | `paste`: press Enter afterwards |
 | `timeout_s` | integer | | `60` | `run`: wait budget (max 600) |
@@ -90,7 +90,7 @@ Lists tabs (`id "title" — url`); `*` marks the attached one.
 ### `attach`
 
 ```json
-{ "action": "attach", "tab": "攻击分析主机" }
+{ "action": "attach", "tab": "prod-web-1" }
 ```
 
 Selects the tab and focuses `.xterm-helper-textarea`. Required once per
@@ -172,7 +172,7 @@ Where OCR loses correctness (measured):
 | `false` (no output) | `exit_code: 1`, empty output | echoed command leaks into output |
 | 300-char wrapped output | one logical line (isWrapped joined) | 2 lines |
 | `less` (alternate screen) | refused in ~0.7 s with a typed error | 13.4 s, then `timed out after 8s` |
-| `printf '攻击分析主机 OK\n'` (CJK) | exact | exact (after the UTF-8 paste fix) |
+| `printf 'prod-web-1 OK\n'` (CJK) | exact | exact (after the UTF-8 paste fix) |
 | `printf 'a\tb\n'` | `a    b` (tab rendered as spaces) | `a       b` (different spacing) |
 
 The one genuine buffer limitation is the last row: xterm stores the *rendered*
@@ -198,3 +198,36 @@ Two robustness details worth knowing before tuning:
 | `lost the terminal buffer …` | page navigated / session closed | re-`attach` |
 | `timed out after Ns …` | command still running | raise `timeout_s`; `read` to inspect |
 | reply says `source: ocr` | no xterm instance found on the page | expected on non-xterm terminals; OCR may glitch |
+## Pyinfra connector
+
+`integrations/pyinfra-webterm` ships a custom pyinfra connector (`@webterm`)
+that executes operations through this same `webterm` tool, so hosts reachable
+only through the browser bastion can be deployed with pyinfra (SSH forwarding
+through JumpServer is deprecated — see `skills/jumpserver-web-terminal`).
+
+```sh
+/Users/edmondfrank/miniconda3/bin/pip install -e integrations/pyinfra-webterm
+pyinfra @webterm/prod-web-1 inventory.py deploy.py
+pyinfra @webterm/prod-web-1 exec -- ls -lh /tmp
+```
+
+- The suffix after `@webterm/` is passed to `attach` as a tab id or title
+  substring; the connector never opens or closes tabs.
+- `run_shell_command` wraps the command with pyinfra's
+  `make_unix_command_for_host` (so `_sudo`, `_env`, `_chdir`,
+  `_shell_executable` work) and calls `run` with `readback: "buffer"`
+  (`webterm_readback` defaults to `"buffer"`; a reply whose `source` is not
+  `buffer` is refused rather than accepted from the vision-OCR fallback).
+- `put_file` / `get_file` stream base64 chunks (`webterm_chunk_size`, default
+  2048 bytes) through the shell path so no single command outgrows the paste
+  window or the xterm scrollback.
+- A process-wide lock plus `attach` before every transaction keeps parallel
+  greenlets from interleaving on the shared browser tab.
+- Host data: `webterm_tab`, `webterm_url` (default
+  `http://localhost:9069/webterm/mcp`), `webterm_readback`,
+  `webterm_timeout_s` (default 60), `webterm_max_output_lines` (default 5000),
+  `webterm_chunk_size`, `webterm_http_timeout_s`.
+
+Limits: one terminal round trip per command (~1 s), `_timeout` clamped to
+5–600 s, file transfers cost one round trip per chunk, and alternate-screen
+programs are refused by `run`.

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyinfra-webterm"
+version = "0.1.0"
+description = "pyinfra connector that runs operations through ExHub's JumpServer web terminal (webterm MCP tool)"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+pyinfra-webterm-tabs = "pyinfra_webterm.cli:main"
+
+[project.entry-points."pyinfra.connectors"]
+webterm = "pyinfra_webterm.connector:WebTermConnector"
+
+[tool.setuptools.packages.find]
+include = ["pyinfra_webterm*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
