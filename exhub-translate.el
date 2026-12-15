@@ -1,4 +1,4 @@
- ;;; exhub-translate.el --- Exhub translation package for Emacs  -*- lexical-binding:t; -*-
+;;; exhub-translate.el --- Exhub translation package for Emacs  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2023 EdmondFrank
 

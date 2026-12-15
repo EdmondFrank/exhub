@@ -1,4 +1,4 @@
-;;; exhub-tool.el --- MCP Tools integration for Exhub
+;;; exhub-tool.el --- MCP Tools integration for Exhub  -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 
