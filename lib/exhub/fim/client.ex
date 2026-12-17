@@ -12,9 +12,9 @@ defmodule Exhub.Fim.Client do
 
     * `:completions` (default) — post `prompt`/`suffix` to a FIM endpoint.
     * `:chat` — post the cursor context as chat messages to an
-      OpenAI-compatible `/chat/completions` endpoint. MoArk's `MiniCPM5-2B`
-      uses this: MoArk answers `400 暂不支持该接口` on `/v1/completions` for
-      every model, while its chat endpoint works.
+      OpenAI-compatible `/chat/completions` endpoint. MoArk's chat models
+      (e.g. `Qwen3.5-4B`) use this: MoArk answers `400 暂不支持该接口` on
+      `/v1/completions` for every model, while its chat endpoint works.
 
   The response format mirrors what the original Emacs client consumed:
   `data: {…}` lines whose JSON carries `choices[0].text` (DeepSeek-style) or
@@ -52,7 +52,7 @@ defmodule Exhub.Fim.Client do
       # MoArk has no working `/v1/completions`, so this provider completes
       # through the OpenAI-compatible chat endpoint with thinking disabled.
       endpoint: "https://api.moark.com/v1/chat/completions",
-      model: "MiniCPM5-2B",
+      model: "Qwen3.5-4B",
       style: :chat,
       # Shares the Gitee AI / MoArk token from SecretVault.
       llms_key: nil,
@@ -184,12 +184,17 @@ defmodule Exhub.Fim.Client do
   @chat_max_after 800
 
   # Temperatures used for parallel candidate requests (variant index 0, 1, ...).
-  @base_temperature 0.2
-  @temperature_step 0.2
-  @max_temperature 0.8
+  # Prose (agent-shell prompt) continuations need a wider spread: a small
+  # model otherwise returns the same short phrase for every variant.
+  @code_base_temperature 0.2
+  @code_temperature_step 0.2
+  @code_max_temperature 0.8
+  @prose_base_temperature 0.5
+  @prose_temperature_step 0.25
+  @prose_max_temperature 1.0
 
   # Chat models normally get `add_generation_prompt: true`, which closes the
-  # trailing assistant message and opens a *new* turn: MiniCPM5-2B then
+  # trailing assistant message and opens a *new* turn: the model then
   # rewrites the code in front of the cursor instead of continuing it (that is
   # where the meaningless suggestions came from). Setting it to false leaves
   # the assistant message open, so generation resumes exactly at the cursor.
@@ -198,7 +203,7 @@ defmodule Exhub.Fim.Client do
       "model" => config.model,
       "messages" => chat_messages(context),
       "stream" => true,
-      "temperature" => temperature_for(variant),
+      "temperature" => temperature_for(variant, context),
       "max_tokens" => if(prose?(context), do: @prose_max_tokens, else: @chat_max_tokens),
       "chat_template_kwargs" => %{
         "enable_thinking" => false,
@@ -256,8 +261,8 @@ defmodule Exhub.Fim.Client do
     """
   end
 
-  # The prefill must not end in an indentation-only last line: MiniCPM5-2B
-  # re-emits the indentation itself, and appending its indentation to the one
+  # The prefill must not end in an indentation-only last line: chat models
+  # re-emit the indentation itself, and appending its indentation to the one
   # already in the buffer double-indents the first line. Dropping the trailing
   # spaces leaves the cursor at the start of the line; `sanitize_completion/2`
   # then drops the indentation the model emits because the buffer already has
@@ -278,11 +283,29 @@ defmodule Exhub.Fim.Client do
     end
   end
 
-  defp temperature_for(variant) when is_integer(variant) and variant > 0 do
-    min(@max_temperature, @base_temperature + @temperature_step * variant)
+  defp temperature_for(variant, context) do
+    if prose?(context) do
+      variant_temperature(
+        variant,
+        @prose_base_temperature,
+        @prose_temperature_step,
+        @prose_max_temperature
+      )
+    else
+      variant_temperature(
+        variant,
+        @code_base_temperature,
+        @code_temperature_step,
+        @code_max_temperature
+      )
+    end
   end
 
-  defp temperature_for(_variant), do: @base_temperature
+  defp variant_temperature(variant, base, step, max) when is_integer(variant) and variant > 0 do
+    min(max, base + step * variant)
+  end
+
+  defp variant_temperature(_variant, base, _step, _max), do: base
 
   defp variant_from(opts) when is_map(opts) do
     case Map.get(opts, "variant") do
@@ -311,6 +334,7 @@ defmodule Exhub.Fim.Client do
     text
     |> drop_tool_call()
     |> strip_prompt_markers()
+    |> strip_markdown_emphasis()
     |> reject_lines(&artefact_line?/1)
     |> strip_prefill_overlap(prefill)
     |> strip_leading_indent(before_cursor)
@@ -319,6 +343,8 @@ defmodule Exhub.Fim.Client do
     |> pad_prose_continuation(context)
     |> trim_trailing_whitespace()
   end
+
+  def sanitize_completion(_text, _context), do: ""
 
   # A prose completion that starts with a word right after a word character
   # would glue onto the last word ("please help" + "me." => "please helpme.").
@@ -332,8 +358,6 @@ defmodule Exhub.Fim.Client do
       text
     end
   end
-
-  def sanitize_completion(_text, _context), do: ""
 
   # The prompt prefill dropped the indentation of an indentation-only cursor
   # line (see `strip_trailing_indent/1`), so the model emits it itself; the
@@ -438,6 +462,19 @@ defmodule Exhub.Fim.Client do
   # markers; they are not part of the text being completed.
   defp strip_prompt_markers(text) do
     String.replace(text, ~r/<shell-maker-[^>]*>/, "")
+  end
+
+  # Qwen3.5-4B sometimes wraps every token in markdown bold
+  # (`[**x** **for** **x** **in** **nums**]`). Only trigger when several such
+  # pairs are present so a genuine `2 ** 3` is left alone.
+  defp strip_markdown_emphasis(text) do
+    if length(Regex.scan(~r/\*\*[^*\s]+\*\*/, text)) >= 2 do
+      text
+      |> String.replace("**", "")
+      |> String.replace(~r/(?<=\S) {2,}(?=\S)/, " ")
+    else
+      text
+    end
   end
 
   defp reject_lines(text, fun) do

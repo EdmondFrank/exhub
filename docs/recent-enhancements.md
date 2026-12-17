@@ -1,5 +1,21 @@
 # Recent Enhancements
 
+## FIM — MoArk Default Switched to Qwen3.5-4B
+
+- **Change**: the `moark` FIM provider now defaults to `Qwen3.5-4B` (was `MiniCPM5-2B`), in both `Exhub.Fim.Client` and `exhub-fim-moark-options`.
+- **Benchmark** (`FIM_BENCH_MODEL` support added to `bench/fim_bench.exs`): on the 14-case code bench `complete` scored Qwen 13/14 useful vs MiniCPM 12/14 (both 0 echo/double-indent/dedent/fence), avg 936ms vs 720ms; on 5 agent-shell prose prompts Qwen produced coherent continuations (`please help` → `with that task.`, `problem is in the` → `code.`) while MiniCPM produced `me` / `thinking.`. Qwen fixed `elixir-map-field`; both miss `elixir-map-update`.
+- **Sanitizer hardening**: `strip_markdown_emphasis/1` removes markdown bold wrapped around every token (Qwen's `[**x** **for** **x** **in** **nums**]` artefact) only when two or more `**token**` pairs are present, leaving `2 ** 3` intact.
+- **Prose candidate diversity**: prose variants use a wider temperature spread (0.5 / 0.75 / 1.0) than code (0.2 / 0.4 / 0.6 … 0.8) so parallel prose candidates differ.
+- **Modified Files**:
+  - `lib/exhub/fim/client.ex` — default model, prose temperature spread, `strip_markdown_emphasis/1`
+  - `exhub-fim.el` — `exhub-fim-moark-options` model and labels
+  - `test/exhub/fim/client_test.exs` — model assertions, prose temperature, markdown emphasis
+  - `bench/fim_bench.exs` — `FIM_BENCH_MODEL` override and model in report
+  - `docs/modules/fim.md` — MoArk default/default-switch notes
+
+---
+
+
 ## exhub-translate — Posframe Sized and Wrapped
 
 - **Change**: `exhub-translate-posframe` no longer passes the translation as posframe `:string`, which is measured as one long line and produced a frame as wide as the text. The text now goes into the buffer with `word-wrap'` on, and the frame is shown at an explicit width/height.

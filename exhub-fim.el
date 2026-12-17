@@ -8,7 +8,7 @@
 ;; - Fill-in-the-middle (FIM) completion for compatible models
 ;;   (DeepSeek, Codestral, and some Ollama models).
 ;;
-;; Exhub-fim supports multiple LLM providers (MoArk MiniCPM5-2B, OpenAI,
+;; Exhub-fim supports multiple LLM providers (MoArk Qwen3.5-4B, OpenAI,
 ;; Claude, Gemini, Codestral, Ollama, Llama.cpp, and OpenAI-compatible
 ;; providers)
 ;;
@@ -96,7 +96,7 @@ auto-suggestions will not be shown."
 (defcustom exhub-fim-provider 'moark
   "The provider to use for code completion.
 Must be one of the supported providers: moark, codestral, openai, claude, etc."
-  :type '(choice (const :tag "MoArk MiniCPM5-2B" moark)
+  :type '(choice (const :tag "MoArk Qwen3.5-4B" moark)
                  (const :tag "Codestral" codestral)
                  (const :tag "OpenAI" openai)
                  (const :tag "Claude" claude)
@@ -350,7 +350,7 @@ fib(5)")
   "Config options for Exhub-fim OpenAI FIM compatible provider.")
 
 (defvar exhub-fim-moark-options
-  '(:model "MiniCPM5-2B"
+  '(:model "Qwen3.5-4B"
            :end-point "https://api.moark.com/v1/chat/completions"
            :api-key "GITEEAI_API_KEY"
            :style "chat"
@@ -360,7 +360,7 @@ fib(5)")
            :get-text-fn exhub-fim--openai-get-text-fn
            :transform ()
            :optional nil)
-  "Config options for the MoArk MiniCPM5-2B provider.
+  "Config options for the MoArk Qwen3.5-4B provider.
 
 MoArk answers `400 暂不支持该接口` on `/v1/completions` for every model, so
 this is a chat-style FIM provider: `Exhub.Fim.Client` posts the
@@ -1376,7 +1376,7 @@ If using ollama you can just set it to 'TERM'." api-key)
     (exhub-fim--get-api-key env-var)))
 
 (defun exhub-fim--moark-available-p ()
-  "Return non-nil when MoArk MiniCPM5-2B can be used.
+  "Return non-nil when MoArk Qwen3.5-4B can be used.
 
 The key is resolved on the ExHub side from the shared Gitee AI / MoArk
 secret, so a connected ExHub WebSocket is enough; a `GITEEAI_API_KEY`
@@ -1492,7 +1492,7 @@ request runs asynchronously on the ExHub server instead of blocking Emacs."
          :endpoint (plist-get exhub-fim-openai-fim-compatible-options :end-point))))
 
 (defun exhub-fim--moark-complete (context callback)
-  "Complete code with MoArk MiniCPM5-2B via the ExHub Elixir backend.
+  "Complete code with MoArk Qwen3.5-4B via the ExHub Elixir backend.
 CONTEXT and CALLBACK follow the exhub-fim complete-fn contract.  The request
 is a chat-style completion, see `exhub-fim-moark-options`."
   (exhub-fim--exhub-complete
@@ -1898,7 +1898,7 @@ settings, as an alternative to manual configuration via `setq' and
 `openai-fim-compatible' providers, users will be prompted to specify
 their endpoint and API key."
   (interactive)
-  (let* ((providers '(("MoArk MiniCPM5-2B" . moark)
+  (let* ((providers '(("MoArk Qwen3.5-4B" . moark)
                       ("OpenAI" . openai)
                       ("Claude" . claude)
                       ("Codestral" . codestral)

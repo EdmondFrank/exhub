@@ -121,7 +121,7 @@ defmodule Exhub.Fim.ClientTest do
     test "moark defaults use the OpenAI-compatible chat endpoint" do
       config = Client.provider_config("moark")
       assert config.endpoint == "https://api.moark.com/v1/chat/completions"
-      assert config.model == "MiniCPM5-2B"
+      assert config.model == "Qwen3.5-4B"
       assert config.style == :chat
       assert config.timeout_ms == 60_000
     end
@@ -206,7 +206,7 @@ defmodule Exhub.Fim.ClientTest do
 
       body = Client.request_body(Client.provider_config("moark"), context)
 
-      assert body["model"] == "MiniCPM5-2B"
+      assert body["model"] == "Qwen3.5-4B"
       assert body["stream"] == true
       assert body["max_tokens"] == 96
 
@@ -276,6 +276,20 @@ defmodule Exhub.Fim.ClientTest do
       assert t1 > t0
       assert t2 > t1
       assert Client.request_body(config, context, 10)["temperature"] <= 0.8
+    end
+
+    test "prose variants use a wider temperature range" do
+      config = Client.provider_config("moark")
+      context = %{"before-cursor" => "please help", "after-cursor" => "", "prose" => true}
+
+      t0 = Client.request_body(config, context, 0)["temperature"]
+      t1 = Client.request_body(config, context, 1)["temperature"]
+      t2 = Client.request_body(config, context, 2)["temperature"]
+
+      assert_in_delta t0, 0.5, 0.001
+      assert t1 > t0
+      assert t2 > t1
+      assert Client.request_body(config, context, 10)["temperature"] <= 1.0
     end
 
     test "chat prefill falls back to the language comment on an empty buffer" do
@@ -399,6 +413,16 @@ defmodule Exhub.Fim.ClientTest do
 
       assert Client.sanitize_completion(text, %{}) == "  :ok"
       assert Client.sanitize_completion("<contextAfterCursor>", %{}) == ""
+    end
+
+    test "strips markdown bold emphasis wrapped around every token" do
+      assert Client.sanitize_completion(
+               "[**x** **for** **x** **in** **nums** **if** **x** **>** **0**]",
+               %{}
+             ) == "[x for x in nums if x > 0]"
+
+      # A genuine exponent operator is not emphasis.
+      assert Client.sanitize_completion("2 ** 3", %{}) == "2 ** 3"
     end
 
     test "drops tool calls" do

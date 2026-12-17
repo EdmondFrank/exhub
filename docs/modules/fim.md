@@ -128,11 +128,14 @@ payloads evaluated over the WebSocket.
 - Cancellation: dismissing a suggestion (or cursor move) sends
   `["func", ["exhub-fim", "cancel", request-id]]`, killing in-flight tasks.
 
-### MoArk MiniCPM5-2B (default provider)
+### MoArk Qwen3.5-4B (default provider)
 
 `exhub-fim-provider` defaults to `moark`, which completes with
-`MiniCPM5-2B` on MoArk (`https://api.moark.com/v1`), the same platform the
-router's Gitee AI / MoArk routes use.
+`Qwen3.5-4B` on MoArk (`https://api.moark.com/v1`), the same platform the
+router's Gitee AI / MoArk routes use.  In the 14-case code benchmark and the
+agent-shell prose prompts, `Qwen3.5-4B` beat `MiniCPM5-2B` (13/14 vs 12/14 code
+useful, clearly better prose continuations, ~936ms vs ~720ms avg latency);
+set `exhub-fim-moark-options`'s `:model` to `"MiniCPM5-2B"` to switch back.
 
 MoArk answers `400 暂不支持该接口` ("interface not supported") on
 `/v1/completions` for every model — tested with the production token for
@@ -142,8 +145,8 @@ FIM provider** (`:style "chat"` in `exhub-fim-moark-options`, `:chat` on the
 Elixir side): `Exhub.Fim.Client` posts the cursor context to the
 OpenAI-compatible `/v1/chat/completions` endpoint.
 
-The prompt is built as a **prefilled assistant turn**, which is the only shape
-MiniCPM5-2B completes usefully:
+The prompt is built as a **prefilled assistant turn**, which the chat models
+complete usefully:
 
 - `system` — "you are a code completion engine, continue the assistant
   message, output only inserted code, never repeat code that follows the
@@ -153,7 +156,7 @@ MiniCPM5-2B completes usefully:
   (do NOT repeat it)".
 - `assistant` — the file up to the cursor (`before-cursor`, last 2000 chars,
   truncated on a line boundary). An indentation-only last line is dropped from
-  the prefill: MiniCPM5-2B re-emits indentation itself, so keeping the line's
+  the prefill: chat models re-emit indentation itself, so keeping the line's
   spaces would double-indent the completion. Generation continues from the end
   of this message.
 
@@ -172,15 +175,18 @@ longest suffix of the prefill that the model restarted is removed (so `… do` +
 indentation-only cursor line (the buffer already has it), the completion is
 cut at the first line that repeats a line of `after-cursor` or falls below the
 cursor block's indentation (removing copied closing `end`s and stray top-level
-definitions), a leading newline/indentation is preserved and trailing
-whitespace is trimmed. Emacs' `exhub-fim--remove-spaces` only strips trailing
+definitions), markdown bold emphasis wrapped around every token
+(`[**x** **for** **x**]`) is stripped when several such pairs appear, a leading
+newline/indentation is preserved and trailing whitespace is trimmed. Emacs' `exhub-fim--remove-spaces` only strips trailing
 whitespace for the same reason — trimming the leading newline would glue a
 continuation onto the current line.
 
 Parallel candidates (`exhub-fim-n-completions`, default 3) are now distinct:
 `Exhub.Fim.Server` passes a `variant` index to each task and the chat provider
-raises `temperature` by 0.2 per variant (0.2, 0.4, 0.6, … up to 0.8), so the
-dropdown lists different suggestions instead of the same answer three times.
+raises `temperature` per variant. Code prompts use 0.2, 0.4, 0.6, … up to 0.8;
+prose prompts (agent-shell live input, `prose: true`) use a wider spread — 0.5,
+0.75, 1.0 — because a small model otherwise returns the same short phrase for
+every variant.
 The Emacs-side after-cursor filter also matches the first non-empty line of
 `after-cursor` (down to 3 characters, line-anchored) so short duplicates such
 as `end` are filtered for every provider.
