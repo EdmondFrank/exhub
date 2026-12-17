@@ -227,8 +227,55 @@ defmodule Exhub.Fim.ClientTest do
       refute user["content"] =~ "<contextBeforeCursor>"
 
       assert assistant["role"] == "assistant"
-      assert assistant["content"] == "def add(a, b):\n    "
+      # The indentation-only last line is dropped from the prefill, so the
+      # model emits it once instead of double-indenting the cursor line.
+      assert assistant["content"] == "def add(a, b):\n"
       refute Map.has_key?(body, "suffix")
+    end
+
+    test "chat prompt tells the model not to repeat code after the cursor" do
+      context = %{
+        "language-and-tab" => "# language: python",
+        "before-cursor" => "def f(a):\n    ",
+        "after-cursor" => "\n    return a\n"
+      }
+
+      body = Client.request_body(Client.provider_config("moark"), context)
+      [system, user, _assistant] = body["messages"]
+      assert system["content"] =~ "Continue the assistant message"
+      assert user["content"] =~ "do NOT repeat"
+      refute user["content"] =~ "The file continues after the cursor with"
+    end
+
+    test "prose contexts use the text continuation prompt" do
+      context = %{
+        "before-cursor" => "please help",
+        "after-cursor" => "",
+        "language-and-tab" => "",
+        "prose" => true
+      }
+
+      body = Client.request_body(Client.provider_config("moark"), context)
+      assert body["max_tokens"] == 32
+      [system, user, assistant] = body["messages"]
+      assert system["content"] =~ "text completion"
+      assert user["content"] =~ "Continue the sentence"
+      assert assistant["content"] == "please help"
+      refute user["content"] =~ "Code that follows"
+    end
+
+    test "chat variants raise the sampling temperature" do
+      config = Client.provider_config("moark")
+      context = %{"before-cursor" => "def f do\n  "}
+
+      t0 = Client.request_body(config, context, 0)["temperature"]
+      t1 = Client.request_body(config, context, 1)["temperature"]
+      t2 = Client.request_body(config, context, 2)["temperature"]
+
+      assert_in_delta t0, 0.2, 0.001
+      assert t1 > t0
+      assert t2 > t1
+      assert Client.request_body(config, context, 10)["temperature"] <= 0.8
     end
 
     test "chat prefill falls back to the language comment on an empty buffer" do
@@ -269,6 +316,56 @@ defmodule Exhub.Fim.ClientTest do
   end
 
   describe "sanitize_completion/2" do
+    test "drops model indentation on an indentation-only cursor line" do
+      context = %{
+        "before-cursor" => "defmodule Demo do\n  def add(a, b) do\n    ",
+        "after-cursor" => "\n  end\nend\n"
+      }
+
+      assert Client.sanitize_completion("    a + b\n  end\nend", context) == "a + b"
+    end
+
+    test "cuts the completion where it leaves the cursor block" do
+      context = %{
+        "before-cursor" => "def fibonacci(n):\n    \"\"\"Doc.\"\"\"\n    ",
+        "after-cursor" => "\n\nfib(5)\n"
+      }
+
+      raw =
+        "    if n <= 1:\n        return n\n    return fibonacci(n - 1) + fibonacci(n - 2)\n\n\ndef main():\n    print(fib(5))"
+
+      assert Client.sanitize_completion(raw, context) ==
+               "if n <= 1:\n        return n\n    return fibonacci(n - 1) + fibonacci(n - 2)"
+    end
+
+    test "cuts a line that repeats the next after-cursor line" do
+      context = %{"before-cursor" => "    foo()\n    ", "after-cursor" => "bar()\n"}
+
+      assert Client.sanitize_completion("    bar()\n    baz()", context) == ""
+      assert Client.sanitize_completion("    qux()\n    bar()", context) == "qux()"
+    end
+
+    test "removes a repeated prose prompt" do
+      context = %{
+        "before-cursor" => "Let's refactor the ",
+        "after-cursor" => "",
+        "prose" => true
+      }
+
+      assert Client.sanitize_completion(
+               "Let's refactor the code to make it more efficient.",
+               context
+             ) == "code to make it more efficient."
+
+      context = %{"before-cursor" => "please help", "after-cursor" => "", "prose" => true}
+      assert Client.sanitize_completion("please help me.", context) == " me."
+      assert Client.sanitize_completion("me.", context) == " me."
+    end
+
+    test "drops shell-maker prompt markers" do
+      assert Client.sanitize_completion("hello<shell-maker-end-of-prompt>", %{}) == "hello"
+    end
+
     test "keeps a leading newline and indentation" do
       # Accepting this must start a new, indented line instead of gluing the
       # text onto the current one.

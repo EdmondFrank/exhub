@@ -90,10 +90,14 @@ defmodule Exhub.Fim.Server do
     parent = self()
 
     tasks =
-      for _ <- 1..n do
+      for variant <- 0..(n - 1) do
+        # Each parallel candidate gets its own variant index so the client can
+        # vary sampling (temperature) and return distinct suggestions.
+        task_opts = Map.put(opts || %{}, "variant", variant)
+
         {ref, pid} =
           Task.start(fn ->
-            send(parent, {:fim_result, request_id, run_completion(provider, context, opts)})
+            send(parent, {:fim_result, request_id, run_completion(provider, context, task_opts)})
           end)
 
         {ref, pid}

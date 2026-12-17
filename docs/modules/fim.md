@@ -146,12 +146,16 @@ The prompt is built as a **prefilled assistant turn**, which is the only shape
 MiniCPM5-2B completes usefully:
 
 - `system` — "you are a code completion engine, continue the assistant
-  message, output only the inserted text".
+  message, output only inserted code, never repeat code that follows the
+  cursor".
 - `user` — the language/tab comment plus the text that follows the cursor
-  (`after-cursor`, first 800 chars).
+  (`after-cursor`, first 800 chars) labelled "Code that follows the cursor
+  (do NOT repeat it)".
 - `assistant` — the file up to the cursor (`before-cursor`, last 2000 chars,
-  truncated on a line boundary). Generation continues from the end of this
-  message.
+  truncated on a line boundary). An indentation-only last line is dropped from
+  the prefill: MiniCPM5-2B re-emits indentation itself, so keeping the line's
+  spaces would double-indent the completion. Generation continues from the end
+  of this message.
 
 Two request fields make that work: `chat_template_kwargs.enable_thinking:
 false` (otherwise the model emits only `reasoning` and never reaches
@@ -164,10 +168,22 @@ candidate short.
 Replies are cleaned up by `Exhub.Fim.Client.sanitize_completion/2` before they
 reach Emacs: tool calls, markdown fences and prompt artefacts are dropped, the
 longest suffix of the prefill that the model restarted is removed (so `… do` +
-`do\n …` becomes `\n …`), a leading newline/indentation is preserved and
-trailing whitespace is trimmed. Emacs' `exhub-fim--remove-spaces` only strips
-trailing whitespace for the same reason — trimming the leading newline would
-glue a continuation onto the current line.
+`do\n …` becomes `\n …`), model indentation is dropped on an
+indentation-only cursor line (the buffer already has it), the completion is
+cut at the first line that repeats a line of `after-cursor` or falls below the
+cursor block's indentation (removing copied closing `end`s and stray top-level
+definitions), a leading newline/indentation is preserved and trailing
+whitespace is trimmed. Emacs' `exhub-fim--remove-spaces` only strips trailing
+whitespace for the same reason — trimming the leading newline would glue a
+continuation onto the current line.
+
+Parallel candidates (`exhub-fim-n-completions`, default 3) are now distinct:
+`Exhub.Fim.Server` passes a `variant` index to each task and the chat provider
+raises `temperature` by 0.2 per variant (0.2, 0.4, 0.6, … up to 0.8), so the
+dropdown lists different suggestions instead of the same answer three times.
+The Emacs-side after-cursor filter also matches the first non-empty line of
+`after-cursor` (down to 3 characters, line-anchored) so short duplicates such
+as `end` are filtered for every provider.
 
 - API key: `Exhub.Fim.Client` resolves it from `:exhub, :giteeai_api_key`
   (SecretVault `gitee_api_key`), then `Application.get_env(:exhub,

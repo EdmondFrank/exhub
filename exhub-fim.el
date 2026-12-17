@@ -923,11 +923,14 @@ the request goes out, so they match the prefix actually typed, and are
 merged into the answers whenever they arrive."
   (exhub-fim--cleanup-suggestion)
   (setq exhub-fim--last-point (point))
-  (let ((current-buffer (current-buffer))
-        (available-p-fn (intern (format "exhub-fim--%s-available-p" exhub-fim-provider)))
-        (complete-fn (intern (format "exhub-fim--%s-complete" exhub-fim-provider)))
-        (context (exhub-fim--get-context))
-        (word-items (exhub-fim--word-candidates)))
+  (let* ((current-buffer (current-buffer))
+         (available-p-fn (intern (format "exhub-fim--%s-available-p" exhub-fim-provider)))
+         (complete-fn (intern (format "exhub-fim--%s-complete" exhub-fim-provider)))
+         (context (exhub-fim--get-context))
+         ;; Prompt/prose completions should not be cluttered with identifier
+         ;; words collected from other buffers.
+         (word-items (unless (plist-get context :prose)
+                       (exhub-fim--word-candidates))))
     (unless (funcall available-p-fn)
       (exhub-fim--log (format "Exhub-fim provider %s is not available" exhub-fim-provider))
       (error "Exhub-fim provider %s is not available" exhub-fim-provider))
@@ -1047,41 +1050,67 @@ current line.  Items that hold nothing but whitespace are dropped."
                           (replace-regexp-in-string "[ \t\n]+\\'" "" x)))
                       items)))
 
+(defun exhub-fim--comint-prompt-bounds ()
+  "Return (INPUT-START . PROMPT-END) for the live comint prompt at point.
+In `comint-mode' descendants such as agent-shell buffers the buffer is a
+transcript, so only the text typed after the last prompt marker is the
+user's input.  Return nil outside `comint-mode' descendants or when point
+is not in the last prompt."
+  (when (and (derived-mode-p 'comint-mode)
+             (bound-and-true-p comint-prompt-regexp))
+    (let ((cursor (point))
+          (end (point-max)))
+      (save-excursion
+        (goto-char end)
+        (when (re-search-backward comint-prompt-regexp nil t)
+          (let ((input-start (match-end 0)))
+            (when (<= input-start cursor)
+              (cons input-start end))))))))
+
 (defun exhub-fim--get-context ()
   "Get the context for exhub-fim completion."
-  (let* ((point (point))
-         (n-chars-before point)
-         (point-max (point-max))
-         (n-chars-after (- point-max point))
-         (before-start (point-min))
-         (after-end point-max)
-         (is-incomplete-before nil)
-         (is-incomplete-after nil))
-    ;; Calculate context window boundaries before extracting text
-    (when (>= (+ n-chars-before n-chars-after) exhub-fim-context-window)
-      (cond ((< n-chars-before (* exhub-fim-context-ratio exhub-fim-context-window))
-             ;; If context before cursor does not exceed context-window,
-             ;; only limit after-cursor content
-             (setq after-end (+ point (- exhub-fim-context-window n-chars-before))
-                   is-incomplete-after t))
-            ((< n-chars-after (* (- 1 exhub-fim-context-ratio) exhub-fim-context-window))
-             ;; If context after cursor does not exceed context-window,
-             ;; limit before-cursor content
-             (setq before-start (- point (- exhub-fim-context-window n-chars-after))
-                   is-incomplete-before t))
-            (t
-             ;; At middle of file, use ratio to determine both boundaries
-             (setq is-incomplete-before t
-                   is-incomplete-after t
-                   after-end (+ point (floor (* exhub-fim-context-window (- 1 exhub-fim-context-ratio))))
-                   before-start (+ (point-min)
-                                   (max 0 (- n-chars-before
-                                             (floor (* exhub-fim-context-window exhub-fim-context-ratio)))))))))
-    `(:before-cursor ,(buffer-substring-no-properties before-start point)
-                     :after-cursor ,(buffer-substring-no-properties point after-end)
-                     :language-and-tab ,(format "%s\n%s" (exhub-fim--add-language-comment) (exhub-fim--add-tab-comment))
-                     :is-incomplete-before ,is-incomplete-before
-                     :is-incomplete-after ,is-incomplete-after)))
+  (if-let* ((bounds (exhub-fim--comint-prompt-bounds)))
+      (let ((input-start (car bounds))
+            (end (cdr bounds)))
+        `(:before-cursor ,(buffer-substring-no-properties input-start (point))
+                         :after-cursor ,(buffer-substring-no-properties (point) end)
+                         :language-and-tab ""
+                         :prose t
+                         :is-incomplete-before nil
+                         :is-incomplete-after nil))
+    (let* ((point (point))
+           (n-chars-before point)
+           (point-max (point-max))
+           (n-chars-after (- point-max point))
+           (before-start (point-min))
+           (after-end point-max)
+           (is-incomplete-before nil)
+           (is-incomplete-after nil))
+      ;; Calculate context window boundaries before extracting text
+      (when (>= (+ n-chars-before n-chars-after) exhub-fim-context-window)
+        (cond ((< n-chars-before (* exhub-fim-context-ratio exhub-fim-context-window))
+               ;; If context before cursor does not exceed context-window,
+               ;; only limit after-cursor content
+               (setq after-end (+ point (- exhub-fim-context-window n-chars-before))
+                     is-incomplete-after t))
+              ((< n-chars-after (* (- 1 exhub-fim-context-ratio) exhub-fim-context-window))
+               ;; If context after cursor does not exceed context-window,
+               ;; limit before-cursor content
+               (setq before-start (- point (- exhub-fim-context-window n-chars-after))
+                     is-incomplete-before t))
+              (t
+               ;; At middle of file, use ratio to determine both boundaries
+               (setq is-incomplete-before t
+                     is-incomplete-after t
+                     after-end (+ point (floor (* exhub-fim-context-window (- 1 exhub-fim-context-ratio))))
+                     before-start (+ (point-min)
+                                     (max 0 (- n-chars-before
+                                               (floor (* exhub-fim-context-window exhub-fim-context-ratio)))))))))
+      `(:before-cursor ,(buffer-substring-no-properties before-start point)
+                       :after-cursor ,(buffer-substring-no-properties point after-end)
+                       :language-and-tab ,(format "%s\n%s" (exhub-fim--add-language-comment) (exhub-fim--add-tab-comment))
+                       :is-incomplete-before ,is-incomplete-before
+                       :is-incomplete-after ,is-incomplete-after))))
 
 (defun exhub-fim--make-chat-llm-shot (context options)
   "Build the final chat input for chat llm.
@@ -1114,27 +1143,47 @@ OPTIONS should be the provider options plist."
     ;; Join parts in reverse order
     (apply #'concat (nreverse parts))))
 
+(defconst exhub-fim--context-filter-min-length 3
+  "Minimum length of an after-cursor line used to filter candidates.")
+
+(defconst exhub-fim--context-filter-substring-min-length 8
+  "Minimum sequence length for a match that is not at the start of a line.")
+
 (defun exhub-fim--make-context-filter-sequence (context len)
-  "Create a filtering string based on CONTEXT with maximum length LEN."
+  "Create a filtering string from the first non-empty line of CONTEXT.
+The line is trimmed and limited to LEN characters.  Returns \"\" when no
+usable line exists."
   (if-let* ((is-string (stringp context))
             (is-positive (> len 0))
-            (context (replace-regexp-in-string "\\`[\s\t\n]+" "" context))
-            (should-filter (>= (length context) len))
-            (context (substring context 0 len))
-            (context (replace-regexp-in-string "[\s\t\n]+\\'" "" context)))
-      context
+            (line (seq-find (lambda (x) (not (string-blank-p x)))
+                            (split-string context "\n")))
+            (line (string-trim line))
+            (line (substring line 0 (min len (length line))))
+            (should-filter (>= (length line)
+                               exhub-fim--context-filter-min-length)))
+      line
     ""))
 
 (defun exhub-fim--filter-text (text sequence)
-  "Remove the SEQUENCE and the rest part from TEXT."
+  "Remove the SEQUENCE and the rest of TEXT from its first matching line.
+A line-anchored match (optional indentation before SEQUENCE) always
+counts, so duplicated closing lines are dropped even for short sequences
+like \"end\"; a match inside a line only counts when SEQUENCE is at least
+`exhub-fim--context-filter-substring-min-length' characters long, which
+keeps short tokens from matching inside identifiers such as \"append\"."
   (cond
    ((or (null sequence) (null text)) text)
    ((equal sequence "") text)
    (t
-    (let ((start (string-match-p (regexp-quote sequence) text)))
-      (if start
-          (substring text 0 start)
-        text)))))
+    (let* ((quoted (regexp-quote sequence))
+           (line-start (string-match (concat "\\(?:^\\|\n\\)[ \t]*" quoted) text)))
+      (cond
+       (line-start
+        (substring text 0 line-start))
+       ((>= (length sequence) exhub-fim--context-filter-substring-min-length)
+        (let ((start (string-match-p quoted text)))
+          (if start (substring text 0 start) text)))
+       (t text))))))
 
 (defun exhub-fim--filter-sequence-in-items (items sequence)
   "For each item in ITEMS, apply `exhub-fim--filter-text' with SEQUENCE."
@@ -1488,6 +1537,7 @@ REQUEST-ID, PROVIDER, CONTEXT and OPTS are sent over the WebSocket; the Elixir
    (list :before-cursor (plist-get context :before-cursor)
          :after-cursor (plist-get context :after-cursor)
          :language-and-tab (plist-get context :language-and-tab)
+         :prose (plist-get context :prose)
          :is-incomplete-before (plist-get context :is-incomplete-before)
          :is-incomplete-after (plist-get context :is-incomplete-after))
    opts))

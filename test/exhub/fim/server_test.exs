@@ -29,6 +29,12 @@ defmodule Exhub.Fim.ServerTest do
     def complete(_provider, _context, _opts), do: {:ok, ~s(say "hi" \\ done)}
   end
 
+  defmodule VariantClient do
+    def complete(_provider, _context, opts) do
+      {:ok, "v#{Map.get(opts || %{}, "variant", 0)}"}
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Setup — in-process socket handler so Exhub.send_message reaches this test.
   # ---------------------------------------------------------------------------
@@ -82,6 +88,18 @@ defmodule Exhub.Fim.ServerTest do
     assert length(frames) == 3
     assert Enum.any?(frames, &(&1 == "(exhub-fim-async-items 42 '(\"completion-2\"))"))
     assert Enum.any?(frames, &(&1 == "(exhub-fim-async-done 42)"))
+  end
+
+  test "passes a distinct variant index to each parallel request" do
+    Server.complete(47, "codestral", %{}, %{"n" => 3, "_client" => VariantClient})
+    frames = collect_until_done()
+
+    for v <- 0..2 do
+      assert Enum.any?(frames, fn frame ->
+               String.starts_with?(frame, "(exhub-fim-async-items 47 ") and
+                 String.contains?(frame, ~s("v#{v}"))
+             end)
+    end
   end
 
   test "escapes backslashes and quotes in completion text" do

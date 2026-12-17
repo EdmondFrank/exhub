@@ -127,7 +127,7 @@ defmodule Exhub.Fim.Client do
       {:error,
        "API key not configured for provider #{provider} (set #{env_name} or pass an :api_key option)"}
     else
-      do_request(config, context)
+      do_request(config, context, variant_from(opts))
     end
   end
 
@@ -137,10 +137,14 @@ defmodule Exhub.Fim.Client do
   `:completions` providers get the FIM `prompt`/`suffix` pair; `:chat`
   providers get the cursor context as two messages, with thinking disabled so
   a small model answers with code instead of reasoning or a tool call.
+
+  VARIANT is the index of the parallel candidate request (0-based); chat
+  providers raise the sampling temperature slightly for later variants so the
+  candidates differ instead of repeating the same answer.
   """
-  def request_body(config, context) do
+  def request_body(config, context, variant \\ 0) do
     case config[:style] do
-      :chat -> chat_body(config, context)
+      :chat -> chat_body(config, context, variant)
       _ -> completions_body(config, context)
     end
   end
@@ -155,11 +159,23 @@ defmodule Exhub.Fim.Client do
   end
 
   @chat_system_prompt """
-  You are a code completion engine. The assistant message holds the file up \
-  to the cursor. Continue it with exactly the text that belongs at the cursor: \
-  no explanations, no markdown fences, and no repetition of text already \
-  present.
+  You are a code completion engine. Continue the assistant message with \
+  exactly the code that belongs at the cursor. Output only inserted code: no \
+  explanations, no markdown fences, and never repeat code that follows the \
+  cursor.
   """
+
+  @prose_system_prompt """
+  You are a text completion engine. Continue the assistant message with only \
+  the next few words at the cursor. It must read as a continuation of the \
+  existing sentence. Never repeat existing text, never answer the message, no \
+  explanations or quotes.
+  """
+
+  @prose_user_prompt "Continue the sentence at the cursor.\n"
+
+  @chat_max_tokens 96
+  @prose_max_tokens 32
 
   # How much of each side of the cursor is sent. The prefill (see
   # `chat_messages/1`) is what the model continues from, so the lines right
@@ -167,18 +183,23 @@ defmodule Exhub.Fim.Client do
   @chat_max_before 2_000
   @chat_max_after 800
 
+  # Temperatures used for parallel candidate requests (variant index 0, 1, ...).
+  @base_temperature 0.2
+  @temperature_step 0.2
+  @max_temperature 0.8
+
   # Chat models normally get `add_generation_prompt: true`, which closes the
   # trailing assistant message and opens a *new* turn: MiniCPM5-2B then
   # rewrites the code in front of the cursor instead of continuing it (that is
   # where the meaningless suggestions came from). Setting it to false leaves
   # the assistant message open, so generation resumes exactly at the cursor.
-  defp chat_body(config, context) do
+  defp chat_body(config, context, variant) do
     %{
       "model" => config.model,
       "messages" => chat_messages(context),
       "stream" => true,
-      "temperature" => 0.2,
-      "max_tokens" => 96,
+      "temperature" => temperature_for(variant),
+      "max_tokens" => if(prose?(context), do: @prose_max_tokens, else: @chat_max_tokens),
       "chat_template_kwargs" => %{
         "enable_thinking" => false,
         "add_generation_prompt" => false
@@ -199,26 +220,78 @@ defmodule Exhub.Fim.Client do
       if String.trim(before_cursor) == "" do
         field(context, "language-and-tab")
       else
-        before_cursor
+        strip_trailing_indent(before_cursor)
       end
 
-    [
-      %{"role" => "system", "content" => @chat_system_prompt},
-      %{"role" => "user", "content" => chat_user_prompt(context, after_cursor)},
-      %{"role" => "assistant", "content" => prefill}
-    ]
+    if prose?(context) do
+      [
+        %{"role" => "system", "content" => @prose_system_prompt},
+        %{"role" => "user", "content" => @prose_user_prompt},
+        %{"role" => "assistant", "content" => prefill}
+      ]
+    else
+      [
+        %{"role" => "system", "content" => @chat_system_prompt},
+        %{"role" => "user", "content" => chat_user_prompt(context, after_cursor)},
+        %{"role" => "assistant", "content" => prefill}
+      ]
+    end
+  end
+
+  # Emacs marks live prompt input in comint-like buffers (e.g. the
+  # agent-shell/AiderDesk prompt) with `prose: true`: that text is natural
+  # language, not code, and the transcript is not part of the context.
+  defp prose?(context) do
+    Map.get(context || %{}, "prose") in [true, "true"]
   end
 
   defp chat_user_prompt(context, after_cursor) do
     """
     #{field(context, "language-and-tab")}
 
-    The file continues after the cursor with:
+    Code that follows the cursor (do NOT repeat it):
     #{after_cursor}
 
-    Insert the text that belongs at the cursor, continuing the assistant message exactly where it ends.
+    Continue the assistant message at the cursor.
     """
   end
+
+  # The prefill must not end in an indentation-only last line: MiniCPM5-2B
+  # re-emits the indentation itself, and appending its indentation to the one
+  # already in the buffer double-indents the first line. Dropping the trailing
+  # spaces leaves the cursor at the start of the line; `sanitize_completion/2`
+  # then drops the indentation the model emits because the buffer already has
+  # it.
+  defp strip_trailing_indent(text) do
+    case String.split(text, "\n") do
+      [_single] ->
+        text
+
+      parts ->
+        {init, [last]} = Enum.split(parts, length(parts) - 1)
+
+        if String.length(last) > 0 and String.trim(last) == "" do
+          Enum.join(init, "\n") <> "\n"
+        else
+          text
+        end
+    end
+  end
+
+  defp temperature_for(variant) when is_integer(variant) and variant > 0 do
+    min(@max_temperature, @base_temperature + @temperature_step * variant)
+  end
+
+  defp temperature_for(_variant), do: @base_temperature
+
+  defp variant_from(opts) when is_map(opts) do
+    case Map.get(opts, "variant") do
+      v when is_integer(v) and v >= 0 -> v
+      _ -> 0
+    end
+  end
+
+  defp variant_from(_), do: 0
 
   @doc """
   Cleans up a raw chat-style completion so it can be inserted at the cursor.
@@ -231,15 +304,127 @@ defmodule Exhub.Fim.Client do
 
   def sanitize_completion(text, context) when is_binary(text) do
     context = context || %{}
+    before_cursor = field(context, "before-cursor")
+    after_cursor = field(context, "after-cursor")
+    prefill = before_cursor |> take_last(@chat_max_before) |> strip_trailing_indent()
 
     text
     |> drop_tool_call()
+    |> strip_prompt_markers()
     |> reject_lines(&artefact_line?/1)
-    |> strip_prefill_overlap(take_last(field(context, "before-cursor"), @chat_max_before))
+    |> strip_prefill_overlap(prefill)
+    |> strip_leading_indent(before_cursor)
+    |> strip_after_cursor_overlap(after_cursor)
+    |> cut_at_dedent(before_cursor)
+    |> pad_prose_continuation(context)
     |> trim_trailing_whitespace()
   end
 
+  # A prose completion that starts with a word right after a word character
+  # would glue onto the last word ("please help" + "me." => "please helpme.").
+  defp pad_prose_continuation(text, context) do
+    before_cursor = field(context, "before-cursor")
+
+    if prose?(context) and String.match?(before_cursor, ~r/[A-Za-z0-9]\z/) and
+         String.match?(text, ~r/\A[A-Za-z0-9]/) do
+      " " <> text
+    else
+      text
+    end
+  end
+
   def sanitize_completion(_text, _context), do: ""
+
+  # The prompt prefill dropped the indentation of an indentation-only cursor
+  # line (see `strip_trailing_indent/1`), so the model emits it itself; the
+  # buffer still holds the original indentation, so drop the first line's
+  # leading horizontal whitespace to avoid double-indenting it.
+  defp strip_leading_indent(text, before_cursor) do
+    if at_indent_only?(before_cursor) do
+      Regex.replace(~r/\A[ \t]+/, text, "")
+    else
+      text
+    end
+  end
+
+  defp at_indent_only?(before_cursor) do
+    case before_cursor |> String.split("\n") |> List.last() do
+      nil -> false
+      last -> String.length(last) > 0 and String.trim(last) == ""
+    end
+  end
+
+  # Small chat models tend to continue past the cursor and repeat the lines
+  # that already follow it (closing `end`s, the next statement). Cut the
+  # completion at the first line that duplicates a non-trivial line of
+  # `after-cursor`.
+  defp strip_after_cursor_overlap(text, after_cursor) do
+    after_lines =
+      after_cursor
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(String.length(&1) < 3))
+      |> Enum.uniq()
+
+    if after_lines == [] do
+      text
+    else
+      lines = String.split(text, "\n")
+
+      cut_index =
+        Enum.find_index(lines, fn line ->
+          trimmed = String.trim(line)
+
+          trimmed != "" and
+            (trimmed in after_lines or
+               Enum.any?(after_lines, fn after_line ->
+                 String.length(after_line) >= 8 and String.contains?(trimmed, after_line)
+               end))
+        end)
+
+      case cut_index do
+        nil -> text
+        index -> lines |> Enum.take(index) |> Enum.join("\n")
+      end
+    end
+  end
+
+  # A completion that leaves the cursor's block (a closing `end`, `}`, or a
+  # new top-level definition) has continued past the insertion point. Cut at
+  # the first following line indented less than the cursor's own line.
+  defp cut_at_dedent(text, before_cursor) do
+    base_indent = before_cursor |> String.split("\n") |> List.last() |> leading_whitespace_count()
+
+    if base_indent <= 0 do
+      text
+    else
+      lines = String.split(text, "\n")
+
+      cut_index =
+        lines
+        |> Enum.with_index()
+        |> Enum.drop(1)
+        |> Enum.find_value(fn {line, index} ->
+          if String.trim(line) != "" and leading_whitespace_count(line) < base_indent do
+            index
+          end
+        end)
+
+      case cut_index do
+        nil -> text
+        index -> lines |> Enum.take(index) |> Enum.join("\n")
+      end
+    end
+  end
+
+  defp leading_whitespace_count(nil), do: 0
+
+  defp leading_whitespace_count(line) do
+    case Regex.run(~r/\A[ \t]*/, line) do
+      [ws] -> String.length(ws)
+      _ -> 0
+    end
+  end
 
   defp drop_tool_call(text) do
     if String.contains?(text, "<function name=") or String.contains?(text, "<tool_call>") do
@@ -247,6 +432,12 @@ defmodule Exhub.Fim.Client do
     else
       text
     end
+  end
+
+  # Shell prompts (shell-maker/agent-shell) use `<shell-maker-…>` control
+  # markers; they are not part of the text being completed.
+  defp strip_prompt_markers(text) do
+    String.replace(text, ~r/<shell-maker-[^>]*>/, "")
   end
 
   defp reject_lines(text, fun) do
@@ -263,6 +454,7 @@ defmodule Exhub.Fim.Client do
       String.starts_with?(trimmed, "<function name=") or
       String.starts_with?(trimmed, "<tool_call>") or
       String.starts_with?(trimmed, "<|") or
+      String.starts_with?(trimmed, "<shell-maker") or
       trimmed in ["<contextBeforeCursor>", "<contextAfterCursor>", "<cursorPosition>"] or
       (String.starts_with?(trimmed, "Before the cursor:") and
          String.ends_with?(trimmed, ":")) or
@@ -288,7 +480,8 @@ defmodule Exhub.Fim.Client do
           rest = String.slice(head, len..-1//1) || ""
 
           String.trim(candidate) != "" and String.starts_with?(head, candidate) and
-            not String.match?(rest, ~r/\A[A-Za-z0-9_]/)
+            (not String.match?(rest, ~r/\A[A-Za-z0-9_]/) or
+               String.match?(candidate, ~r/[ \t\n]\z/))
         end)
       end
 
@@ -326,8 +519,8 @@ defmodule Exhub.Fim.Client do
   defp take_first(text, max_chars) when byte_size(text) <= max_chars, do: text
   defp take_first(text, max_chars), do: String.slice(text, 0, max_chars)
 
-  defp do_request(config, context) do
-    body = Jason.encode!(request_body(config, context))
+  defp do_request(config, context, variant) do
+    body = Jason.encode!(request_body(config, context, variant))
 
     headers = [
       {"Content-Type", "application/json"},
