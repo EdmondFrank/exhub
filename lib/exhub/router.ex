@@ -51,7 +51,7 @@ defmodule Exhub.Router do
   - `POST /video-gen/mcp` - MCP video generation server endpoint (MiniMax-H3 via Gitee AI / moark.com)
   - `POST /todo/mcp` - MCP multi-tenant todo list server endpoint
   - `POST /desktop/mcp` - MCP desktop commander server endpoint (filesystem, process, search)
-  - `POST /mac-use/mcp` - MCP macOS native app automation (accessibility, screenshots via axcli)
+  - `POST /computer-use/mcp` - unified macOS computer-use server (nanocua + axcli backends)
   - `POST /doc-extract/mcp` - MCP document extraction server endpoint (PDF, DOCX, images via Gitee AI)
   - `POST /look/mcp` - MCP image understanding server endpoint (vision models via Gitee AI)
   - `POST /listen/mcp` - MCP audio transcription server endpoint (speech-to-text via Gitee AI / moark.com)
@@ -679,9 +679,9 @@ defmodule Exhub.Router do
     init_opts: [server: Exhub.MCP.ExhubServer, request_timeout: 600_000]
   )
 
-  forward("/mac-use/mcp",
+  forward("/computer-use/mcp",
     to: Exhub.MCP.LazyPlug,
-    init_opts: [server: Exhub.MCP.MacUseServer, request_timeout: 600_000]
+    init_opts: [server: Exhub.MCP.ComputerUseServer, request_timeout: 600_000]
   )
 
   forward("/emacs/mcp",
