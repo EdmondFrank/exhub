@@ -246,6 +246,7 @@ defmodule Exhub.Controllers.MCPHubController do
       enabled: config.enabled,
       command: config.command,
       args: config.args,
+      cwd: Map.get(config, :cwd),
       env: config.env,
       url: config.url,
       headers: config.headers,

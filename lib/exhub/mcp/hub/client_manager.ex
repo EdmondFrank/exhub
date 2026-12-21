@@ -378,7 +378,11 @@ defmodule Exhub.MCP.Hub.ClientManager do
     # Check if this is a per-client DynamicSupervisor crashing
     case Enum.find(state.supervisors, fn {_name, sup_pid} -> sup_pid == pid end) do
       {server_name, _sup_pid} ->
-        crash_count = get_in(state.clients, [server_name, :crash_count]) || 0
+        crash_count =
+          case Map.get(state.clients, server_name) do
+            %{crash_count: count} when is_integer(count) -> count
+            _ -> 0
+          end
         new_crash_count = crash_count + 1
 
         Logger.error(

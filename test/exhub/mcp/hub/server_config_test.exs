@@ -46,6 +46,49 @@ defmodule Exhub.MCP.Hub.ServerConfigTest do
       assert http_opts[:headers] == %{"Authorization" => "Bearer tok-123"}
     end
 
+    test "passes cwd to the STDIO transport and persists it" do
+      System.put_env(@token_var, "/tmp/project")
+
+      config =
+        ServerConfig.from_json(%{
+          "name" => "github",
+          "transport" => "stdio",
+          "command" => "npx",
+          "cwd" => "${#{@token_var}}"
+        })
+
+      {:stdio, stdio_opts} = ServerConfig.to_anubis_client_opts(config)[:transport]
+
+      assert stdio_opts[:cwd] == "/tmp/project"
+      assert ServerConfig.to_json(config)["cwd"] == "${#{@token_var}}"
+    end
+
+    test "omits cwd from STDIO transport options when unset" do
+      config =
+        ServerConfig.from_json(%{
+          "name" => "github",
+          "transport" => "stdio",
+          "command" => "npx"
+        })
+
+      {:stdio, stdio_opts} = ServerConfig.to_anubis_client_opts(config)[:transport]
+
+      refute Keyword.has_key?(stdio_opts, :cwd)
+    end
+
+    test "handles a config struct created before :cwd existed" do
+      config =
+        ServerConfig.from_json(%{
+          "name" => "github",
+          "transport" => "stdio",
+          "command" => "npx"
+        })
+        |> Map.delete(:cwd)
+
+      assert ServerConfig.to_json(config)["cwd"] == nil
+      assert {:stdio, _} = ServerConfig.to_anubis_client_opts(config)[:transport]
+    end
+
     test "does not mutate the stored config, so templates are what gets persisted" do
       System.put_env(@token_var, "tok-123")
 

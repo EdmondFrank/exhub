@@ -15,6 +15,7 @@ defmodule Exhub.MCP.Hub.ServerConfig do
         "transport" => "stdio",
         "command" => "npx",
         "args" => ["-y", "@wonderwhy/desktop-commander"],
+        "cwd" => "/path/to/project",
         "env" => %{},
         "enabled" => true,
         "expose_route" => "desktop-commander"
@@ -56,6 +57,7 @@ defmodule Exhub.MCP.Hub.ServerConfig do
           enabled: boolean(),
           command: String.t() | nil,
           args: [String.t()] | nil,
+          cwd: String.t() | nil,
           env: map() | nil,
           url: String.t() | nil,
           headers: map() | nil,
@@ -72,6 +74,7 @@ defmodule Exhub.MCP.Hub.ServerConfig do
     :enabled,
     :command,
     :args,
+    :cwd,
     :env,
     :url,
     :headers,
@@ -95,6 +98,7 @@ defmodule Exhub.MCP.Hub.ServerConfig do
       enabled: parse_boolean(data["enabled"]) || parse_boolean(data[:enabled]) || true,
       command: data["command"] || data[:command],
       args: data["args"] || data[:args] || [],
+      cwd: data["cwd"] || data[:cwd],
       env: data["env"] || data[:env] || %{},
       url: data["url"] || data[:url],
       headers: data["headers"] || data[:headers] || %{},
@@ -113,6 +117,8 @@ defmodule Exhub.MCP.Hub.ServerConfig do
   def to_anubis_client_opts(%__MODULE__{transport: :stdio} = config) do
     config = expand_secrets(config)
     opts = [command: config.command, args: config.args || []]
+    cwd = Map.get(config, :cwd)
+    opts = if cwd, do: Keyword.put(opts, :cwd, cwd), else: opts
     opts = if config.env, do: Keyword.put(opts, :env, config.env), else: opts
 
     [
@@ -185,6 +191,9 @@ defmodule Exhub.MCP.Hub.ServerConfig do
         url: EnvTemplate.expand_value(config.url),
         headers: EnvTemplate.expand_value(config.headers || %{})
     }
+    # `Map.put/3` (not a struct update) so a struct instance created before
+    # `:cwd` existed — i.e. still live after a hot reload — doesn't raise.
+    |> Map.put(:cwd, EnvTemplate.expand_value(Map.get(config, :cwd)))
   end
 
   # Only forward HTTP headers (e.g. Authorization) to remote transports when the
@@ -206,6 +215,7 @@ defmodule Exhub.MCP.Hub.ServerConfig do
       "enabled" => config.enabled,
       "command" => config.command,
       "args" => config.args,
+      "cwd" => Map.get(config, :cwd),
       "env" => config.env,
       "url" => config.url,
       "headers" => config.headers,

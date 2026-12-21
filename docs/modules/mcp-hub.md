@@ -178,6 +178,7 @@ See `mcp_servers.json.example`.
 | `builtin`      | boolean | no       | `false`   | Whether this is a built-in server (auto-registered, protected)  |
 | `command`      | string  | yes*     | —         | Executable command (required for `stdio`)                       |
 | `args`         | array   | no       | `[]`      | Arguments passed to the command                                 |
+| `cwd`          | string  | no       | `null`    | Working directory for the stdio process                        |
 | `env`          | object  | no       | `{}`      | Environment variables for the process                           |
 | `url`          | string  | yes*     | —         | Remote URL (required for `sse`, `streamable_http`, `websocket`) |
 | `headers`      | object  | no       | `{}`      | HTTP headers for remote transports                              |
