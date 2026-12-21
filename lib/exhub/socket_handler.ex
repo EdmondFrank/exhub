@@ -12,9 +12,25 @@ defmodule Exhub.SocketHandler do
   # expansion and keeps the per-connection memory bounded.
   @max_frame_size 64 * 1024 * 1024
 
+  # Cowboy's `cowboy_websocket` idle timer defaults to 60s and is configured
+  # through the `:idle_timeout` websocket option. The route's
+  # `websocket: [timeout: ...]` (Plug.Cowboy style) is passed to `init/2` as
+  # `state` and never reaches Cowboy's websocket loop, so an idle /exhub
+  # connection would be killed with `:timeout` after 60s. Forward the
+  # configured timeout as `idle_timeout` explicitly.
   def init(req, state) do
-    {:cowboy_websocket, req, state, %{max_frame_size: @max_frame_size}}
+    ws_opts = %{max_frame_size: @max_frame_size, idle_timeout: idle_timeout(state)}
+    {:cowboy_websocket, req, state, ws_opts}
   end
+
+  defp idle_timeout(state) when is_list(state) do
+    case state |> Keyword.get(:websocket, []) |> Keyword.get(:timeout) do
+      timeout when is_integer(timeout) and timeout > 0 -> timeout
+      _ -> Exhub.Router.Config.get_timeout()
+    end
+  end
+
+  defp idle_timeout(_state), do: Exhub.Router.Config.get_timeout()
 
   def websocket_init(state) do
     result = Registry.register(Exhub.Registry, "socket_handler", :socket_handler)

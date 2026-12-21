@@ -38,10 +38,24 @@ defmodule Exhub.SocketHandlerTest do
     # The regression: a single Emacs frame (e.g. blink-search's base64 current
     # buffer) can exceed Cowboy's 1 MB default, which kills the whole
     # connection with `{:error, :badsize}`.
-    assert {:cowboy_websocket, :req, :state, %{max_frame_size: max_frame_size}} =
+    assert {:cowboy_websocket, :req, :state, opts} =
              Exhub.SocketHandler.init(:req, :state)
 
-    assert max_frame_size > 1_000_000
+    assert opts.max_frame_size > 1_000_000
+  end
+
+  test "init honors the route websocket timeout as Cowboy's idle_timeout" do
+    # Cowboy's websocket idle timer defaults to 60s unless `:idle_timeout` is
+    # passed in the websocket opts; the route's `websocket: [timeout: ...]`
+    # arrives as `state` and must be forwarded or idle connections die early.
+    state = [websocket: [timeout: 300_000, recv_timeout: 300_000], longpoll: false]
+
+    assert {:cowboy_websocket, :req, ^state, opts} = Exhub.SocketHandler.init(:req, state)
+    assert opts.idle_timeout == 300_000
+
+    assert {:cowboy_websocket, :req, :state, opts} = Exhub.SocketHandler.init(:req, :state)
+    assert opts.idle_timeout == Exhub.Router.Config.get_timeout()
+    assert opts.idle_timeout > 60_000
   end
 
   test "websocket_handle does not block on a slow response handler" do
