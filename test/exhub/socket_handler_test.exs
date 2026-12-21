@@ -116,4 +116,53 @@ defmodule Exhub.SocketHandlerTest do
                %{}
              )
   end
+
+  test "a new socket handler takes the registration over from a stale one" do
+    parent = self()
+
+    # A previous connection still owns the key: the server pushes go there, so
+    # a second connection that fails to register never receives them.
+    stale =
+      spawn(fn ->
+        {:ok, _} = Registry.register(Exhub.Registry, "socket_handler", :socket_handler)
+        send(parent, :stale_registered)
+
+        receive do
+          :exhub_superseded ->
+            send(parent, :stale_superseded)
+            Registry.unregister(Exhub.Registry, "socket_handler")
+        end
+      end)
+
+    assert_receive :stale_registered
+
+    handler =
+      spawn(fn ->
+        Exhub.SocketHandler.websocket_init([])
+        send(parent, :handler_initialized)
+
+        receive do
+          :exhub_register_socket_handler ->
+            result = Exhub.SocketHandler.websocket_info(:exhub_register_socket_handler, [])
+
+            send(
+              parent,
+              {:retry_result, result, Registry.lookup(Exhub.Registry, "socket_handler")}
+            )
+        end
+      end)
+
+    assert_receive :handler_initialized
+    assert_receive :stale_superseded
+
+    # The retry timer registers the newcomer once the stale handler let go.
+    assert_receive {:retry_result, {[], []}, entries}, 1_000
+    assert Enum.any?(entries, fn {pid, _} -> pid == handler end)
+    refute Process.alive?(stale)
+  end
+
+  test "a superseded socket handler stops" do
+    state = [foo: :bar]
+    assert {:stop, ^state} = Exhub.SocketHandler.websocket_info(:exhub_superseded, state)
+  end
 end

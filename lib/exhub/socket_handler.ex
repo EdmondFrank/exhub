@@ -33,10 +33,42 @@ defmodule Exhub.SocketHandler do
   defp idle_timeout(_state), do: Exhub.Router.Config.get_timeout()
 
   def websocket_init(state) do
-    result = Registry.register(Exhub.Registry, "socket_handler", :socket_handler)
-    Logger.debug("Subscribing socket handler (#{inspect(result)}")
+    register_socket_handler()
     schedule_ping(state)
     {:ok, state}
+  end
+
+  # `Exhub.send_message/1` dispatches server -> Emacs pushes through the single
+  # `"socket_handler"` registry key, so only one websocket handler may own it.
+  # A reconnect can reach the server before the old socket is closed; the
+  # newcomer then takes the key over: it asks the stale handler to stop and
+  # retries until the key is free, so the newest connection is the registered
+  # one. Without this the new connection silently lost every server push and
+  # the stale handler was killed later with `:timeout`, because the ping timer
+  # only talks to the newest socket.
+  @register_retry_ms 100
+  @register_max_attempts 20
+
+  defp register_socket_handler do
+    attempts = Process.get(:socket_handler_register_attempts, 0)
+
+    case Registry.register(Exhub.Registry, "socket_handler", :socket_handler) do
+      {:ok, _owner} ->
+        :ok
+
+      {:error, {:already_registered, pid}}
+      when pid != self() and attempts < @register_max_attempts ->
+        Logger.debug("Taking over socket handler registration from #{inspect(pid)}")
+        send(pid, :exhub_superseded)
+        Process.put(:socket_handler_register_attempts, attempts + 1)
+        Process.send_after(self(), :exhub_register_socket_handler, @register_retry_ms)
+
+      {:error, {:already_registered, pid}} ->
+        Logger.warning(
+          "Could not take over socket handler registration from #{inspect(pid)}; " <>
+            "server pushes to Emacs will not reach this connection"
+        )
+    end
   end
 
   def websocket_handle({:text, "exhub-pong"}, state) do
@@ -114,6 +146,16 @@ defmodule Exhub.SocketHandler do
 
   def websocket_info({:websocket_response, _response}, state) do
     {:reply, {:text, "nil"}, state}
+  end
+
+  def websocket_info(:exhub_superseded, state) do
+    Logger.debug("Closing socket handler superseded by a newer connection")
+    {:stop, state}
+  end
+
+  def websocket_info(:exhub_register_socket_handler, state) do
+    register_socket_handler()
+    {[], state}
   end
 
   def terminate(reason, _req, _state) do

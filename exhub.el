@@ -46,6 +46,9 @@
 (defvar exhub--suppress-auto-reconnect nil
   "Non-nil while an intentional close/reconnect owns the WebSocket.")
 
+(defvar exhub--connecting nil
+  "Non-nil while `exhub-start' is inside its connect/retry loop.")
+
 (defvar exhub--elixir-process nil
   "Elixir process.")
 
@@ -79,39 +82,70 @@ This allows the server time to bind the port and initialize."
 Set to nil to leave the connection down until `exhub-restart-websocket'."
   :type '(choice (const :tag "Disabled" nil) integer))
 
+(defun exhub--close-connection ()
+  "Close `exhub--websocket' (if any) without triggering an auto-reconnect.
+`exhub--websocket' is cleared before the close, so the `:on-close' callback
+sees a socket this code no longer owns and stays quiet."
+  (exhub--stop-ping-timer)
+  (when exhub--websocket
+    (let ((websocket exhub--websocket))
+      (setq exhub--websocket nil)
+      (ignore-errors
+        (when (websocket-openp websocket)
+          (websocket-close websocket))))))
+
+(defun exhub--cancel-reconnect-timer ()
+  "Cancel a pending auto-reconnect timer, if any."
+  (when exhub--reconnect-timer
+    (cancel-timer exhub--reconnect-timer)
+    (setq exhub--reconnect-timer nil)))
+
 (defun exhub-start ()
-  "Start webserver connection to Exhub (Elixir WS server)."
+  "Start webserver connection to Exhub (Elixir WS server).
+
+Any existing connection is closed first and a connect attempt already in
+progress is not restarted: two live sockets leave an orphan the ping timer
+never talks to, and the server closes an idle orphan with `:timeout'."
   (interactive)
-  (let ((retry-count 0)
-        (max-retries exhub-max-retries)
-        (success nil))
-    (while (and (< retry-count max-retries) (not success))
-      (condition-case err
-          (progn
-            (setq exhub--websocket
-                  (websocket-open
-                   exhub-endpoint
-                   :on-message
-                   (lambda (_websocket frame)
-                     (let ((body (websocket-frame-text frame)))
-                       (condition-case err
-                           (exhub-eval body)
-                         (error
-                          (message "Error evaluating WebSocket message: %s" err)))))
-                   :on-close (lambda (_websocket)
-                               (message "websocket closed")
-                               (exhub--stop-ping-timer)
-                               (exhub--schedule-reconnect))))
-            (setq success t)
-            (exhub--start-ping-timer))  ; Start the ping timer
-        (error
-         (let ((wait-time (min 10 (* 2 (expt 2 retry-count)))))  ; Exponential backoff, max 10s
-           (message "Attempt %d to connect to Exhub failed: %s (retrying in %ds)"
-                    (1+ retry-count) err wait-time)
-           (sleep-for wait-time)
-           (setq retry-count (1+ retry-count))))))
-    (unless success
-      (message "Failed to connect to Exhub after %d attempts" max-retries))))
+  (if exhub--connecting
+      (message "[Exhub] Connection attempt already in progress; skipping")
+    (let ((exhub--connecting t)
+          (retry-count 0)
+          (max-retries exhub-max-retries)
+          (success nil))
+      (exhub--close-connection)
+      (while (and (< retry-count max-retries) (not success))
+        (condition-case err
+            (progn
+              (setq exhub--websocket
+                    (websocket-open
+                     exhub-endpoint
+                     :on-message
+                     (lambda (_websocket frame)
+                       (let ((body (websocket-frame-text frame)))
+                         (condition-case err
+                             (exhub-eval body)
+                           (error
+                            (message "Error evaluating WebSocket message: %s" err)))))
+                     :on-close (lambda (websocket)
+                                 ;; Ignore callbacks from a socket that has
+                                 ;; already been replaced by a newer one.
+                                 (when (eq websocket exhub--websocket)
+                                   (message "websocket closed")
+                                   (setq exhub--websocket nil)
+                                   (exhub--stop-ping-timer)
+                                   (exhub--schedule-reconnect)))))
+              (setq success t)
+              (exhub--cancel-reconnect-timer)
+              (exhub--start-ping-timer))  ; Start the ping timer
+          (error
+           (let ((wait-time (min 10 (* 2 (expt 2 retry-count)))))  ; Exponential backoff, max 10s
+             (message "Attempt %d to connect to Exhub failed: %s (retrying in %ds)"
+                      (1+ retry-count) err wait-time)
+             (sleep-for wait-time)
+             (setq retry-count (1+ retry-count))))))
+      (unless success
+        (message "Failed to connect to Exhub after %d attempts" max-retries)))))
 
 (defun exhub--schedule-reconnect ()
   "Reconnect the WebSocket after `exhub-reconnect-delay' if it closed unexpectedly.
@@ -145,7 +179,8 @@ and a pending timer is reused so repeated close callbacks cannot stack."
   (interactive "sMessage: ")
   (unless (exhub-open-connection)
     (exhub-start))
-  (websocket-send-text exhub--websocket payload))
+  (when (exhub-open-connection)
+    (websocket-send-text exhub--websocket payload)))
 
 (defun exhub-call (&rest func-args)
   "Call Exhub function from Emacs."
@@ -181,6 +216,7 @@ This is used by the Emacs MCP server to return command results."
 
 (defun exhub--start-ping-timer ()
   "Start the ping timer to send ping messages to the WebSocket."
+  (exhub--stop-ping-timer)
   (when (exhub-open-connection)
     (setq exhub--ping-timer
           (run-with-timer 30 30 'exhub--ping))))
