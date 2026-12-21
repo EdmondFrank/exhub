@@ -27,7 +27,29 @@ defmodule Exhub.MCP.Hub.ServerConfigTest do
       {:stdio, stdio_opts} = ServerConfig.to_anubis_client_opts(config)[:transport]
 
       assert stdio_opts[:env] == %{"TOKEN" => "tok-123"}
-      assert stdio_opts[:args] == ["-y", "srv", "tok-123"]
+      assert stdio_opts[:command] == "/bin/sh"
+
+      assert ["-c", script, "npx", "-y", "srv", "tok-123"] = stdio_opts[:args]
+      assert script =~ ~s(exec "$0" "$@" 2>>)
+      assert script =~ ServerConfig.stdio_stderr_log(config)
+    end
+
+    test "redirects stdio stderr to a per-server log file on unix" do
+      config =
+        ServerConfig.from_json(%{
+          "name" => "my server/1",
+          "transport" => "stdio",
+          "command" => "npx",
+          "args" => ["-y", "srv"]
+        })
+
+      {:stdio, stdio_opts} = ServerConfig.to_anubis_client_opts(config)[:transport]
+
+      log_path = ServerConfig.stdio_stderr_log(config)
+      assert log_path =~ Path.join(System.tmp_dir!(), "exhub-mcp-my_server_1.stderr.log")
+
+      assert ["-c", script, "npx", "-y", "srv"] = stdio_opts[:args]
+      assert script =~ "2>>'#{log_path}'"
     end
 
     test "expands remote transport headers" do

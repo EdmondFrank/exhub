@@ -170,7 +170,8 @@ defmodule Exhub.KuriDaemon do
       health_timer: nil,
       restart_timer: nil,
       consecutive_failures: 0,
-      restart_count: 0
+      restart_count: 0,
+      cdp_warned: false
     }
 
     if enabled do
@@ -242,7 +243,6 @@ defmodule Exhub.KuriDaemon do
         end
 
         state = %{state | binary: binary}
-        Logger.info("[KuriDaemon] Starting kuri server on #{state.host}:#{state.port}...")
 
         # Check if a server is already running on this port
         case check_existing_server(state.host, state.port) do
@@ -345,11 +345,9 @@ defmodule Exhub.KuriDaemon do
 
       attach_mode?(state) and not cdp_reachable?(Map.get(state, :cdp_url)) ->
         # Nothing to attach to, and we refuse to launch a browser ourselves.
-        Logger.warning(
-          "[KuriDaemon] No Chrome CDP endpoint at #{inspect(Map.get(state, :cdp_url))} — " <>
-            "not starting kuri and not launching a browser. Start one with bin/chrome-cdp " <>
-            "(or set :exhub, :kuri_launch_chrome = true)."
-        )
+        # `Map.get/2` so a state map built before `:cdp_warned` existed (live
+        # after a hot reload) doesn't raise KeyError.
+        log_no_cdp(Map.get(state, :cdp_url), Map.get(state, :cdp_warned, false))
 
         timer = Process.send_after(self(), :start_daemon, @health_check_interval_ms)
 
@@ -361,15 +359,29 @@ defmodule Exhub.KuriDaemon do
              daemon_pid: nil,
              os_pid: nil,
              health_timer: nil,
-             restart_timer: timer
+             restart_timer: timer,
+             cdp_warned: true
          }}
 
       true ->
         # Only a kuri-launched Chrome belongs to us; never reap a browser the
         # user started in attach mode.
         unless attach_mode?(state), do: reap_orphaned_profile_chrome(state)
+        Logger.info("[KuriDaemon] Starting kuri server on #{state.host}:#{state.port}...")
         do_start_new_daemon(state)
     end
+  end
+
+  # Attach mode with no browser listening is the user's business, not a fault:
+  # warn once when entering that state, then keep retry attempts at debug level
+  # so the release log isn't spammed every heal check interval.
+  defp log_no_cdp(cdp_url, warned?) do
+    message =
+      "[KuriDaemon] No Chrome CDP endpoint at #{inspect(cdp_url)} — " <>
+        "not starting kuri and not launching a browser. Start one with bin/chrome-cdp " <>
+        "(or set :exhub, :kuri_launch_chrome = true)."
+
+    if warned?, do: Logger.debug(message), else: Logger.warning(message)
   end
 
   defp do_start_new_daemon(state) do

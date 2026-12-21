@@ -116,7 +116,7 @@ defmodule Exhub.MCP.Hub.ServerConfig do
   @spec to_anubis_client_opts(t()) :: keyword()
   def to_anubis_client_opts(%__MODULE__{transport: :stdio} = config) do
     config = expand_secrets(config)
-    opts = [command: config.command, args: config.args || []]
+    opts = stdio_command_opts(config)
     cwd = Map.get(config, :cwd)
     opts = if cwd, do: Keyword.put(opts, :cwd, cwd), else: opts
     opts = if config.env, do: Keyword.put(opts, :env, config.env), else: opts
@@ -294,6 +294,48 @@ defmodule Exhub.MCP.Hub.ServerConfig do
 
   # Strips a trailing "/mcp" suffix from a URL so that Anubis's default
   # mcp_path ("/mcp") doesn't produce a doubled path like "/mcp/mcp".
+  # Anubis spawns the stdio child with `Port.open/2`, so on Erlang the child
+  # inherits the BEAM's stderr — in a release that is run_erl's pty. `npx`
+  # (npm/node) hangs when stderr is a TTY and never answers the MCP
+  # `initialize` handshake, so run stdio servers through
+  # `sh -c 'exec "$0" "$@" 2>>log'` to send their stderr to a log file.
+  # `exec` replaces the shell, keeping the process tree identical.
+  defp stdio_command_opts(%__MODULE__{command: command, args: args} = config)
+       when is_binary(command) do
+    args = args || []
+
+    if match?({:unix, _}, :os.type()) do
+      log_path = shell_quote(stdio_stderr_log(config))
+
+      [
+        command: "/bin/sh",
+        args: ["-c", ~s(exec "$0" "$@" 2>>#{log_path}), command | args]
+      ]
+    else
+      [command: command, args: args]
+    end
+  end
+
+  defp stdio_command_opts(%__MODULE__{command: command, args: args}) do
+    [command: command, args: args || []]
+  end
+
+  @doc """
+  Path of the stderr log file used for a stdio server (Unix only).
+
+  The log lives in the system temp dir, so server diagnostics do not land in
+  the release's run_erl pty and cannot be mixed into the JSON-RPC stream.
+  """
+  @spec stdio_stderr_log(t()) :: String.t()
+  def stdio_stderr_log(%__MODULE__{name: name}) do
+    safe = name |> to_string() |> String.replace(~r/[^A-Za-z0-9._-]/u, "_")
+    Path.join(System.tmp_dir!(), "exhub-mcp-#{safe}.stderr.log")
+  end
+
+  defp shell_quote(value) do
+    "'" <> String.replace(value, "'", "'\\''") <> "'"
+  end
+
   defp strip_mcp_path(url) when is_binary(url) do
     url = String.trim_trailing(url, "/")
     String.replace_suffix(url, "/mcp", "")

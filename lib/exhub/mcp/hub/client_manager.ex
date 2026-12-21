@@ -383,6 +383,7 @@ defmodule Exhub.MCP.Hub.ClientManager do
             %{crash_count: count} when is_integer(count) -> count
             _ -> 0
           end
+
         new_crash_count = crash_count + 1
 
         Logger.error(
@@ -1060,18 +1061,51 @@ defmodule Exhub.MCP.Hub.ClientManager do
 
     case DynamicSupervisor.start_child(supervisor, {Anubis.Client, client_opts}) do
       {:ok, pid} ->
-        # Retry list_tools with backoff to wait for MCP initialize handshake
-        tools = fetch_tools_with_retry(client_label, client_reg_name, 5, 1000)
+        case await_handshake(client_label, client_reg_name) do
+          :ok ->
+            tools = fetch_tools_with_retry(client_label, client_reg_name, 5, 1000)
 
-        Logger.info(
-          "Client #{client_label} started (PID: #{inspect(pid)}), #{length(tools)} tools"
-        )
+            Logger.info(
+              "Client #{client_label} started (PID: #{inspect(pid)}), #{length(tools)} tools"
+            )
 
-        {:ok, pid, tools}
+            {:ok, pid, tools}
+
+          {:error, reason} ->
+            Logger.error("Client #{client_label} MCP handshake failed: #{inspect(reason)}")
+
+            # Shut the client down before Anubis's 30s initialize timer fires:
+            # in anubis_mcp 1.14.0 a timed-out handshake replies to its own
+            # fake `from` process and crashes the client (`function_clause`).
+            _ = DynamicSupervisor.terminate_child(supervisor, pid)
+            {:error, reason}
+        end
 
       {:error, reason} ->
         Logger.error("Failed to start client #{client_label}: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  # Waits for the MCP `initialize` handshake to complete. The timeout stays
+  # below Anubis's 30s initialize request timeout on purpose — see the comment
+  # in `start_client_sync/2`.
+  defp await_handshake(client_label, client_reg_name) do
+    try do
+      case Anubis.Client.await_ready(client_reg_name, timeout: 15_000) do
+        :ok -> :ok
+        {:error, _} = error -> error
+        other -> {:error, {:unexpected_await_ready, other}}
+      end
+    rescue
+      e -> {:error, {:handshake_exception, Exception.message(e)}}
+    catch
+      :exit, reason ->
+        Logger.warning("Client #{client_label} await_ready exit: #{inspect(reason)}")
+        {:error, {:handshake_exit, reason}}
+
+      kind, reason ->
+        {:error, {kind, reason}}
     end
   end
 
