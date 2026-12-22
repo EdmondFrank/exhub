@@ -970,7 +970,6 @@ defmodule Exhub.MCP.Hub.ClientManager do
       %{name: "agent", route: "/agent/mcp"},
       %{name: "brain", route: "/brain/mcp"},
       %{name: "exhub", route: "/exhub/mcp"},
-      %{name: "computer-use", route: "/computer-use/mcp"},
       %{name: "emacs", route: "/emacs/mcp"},
       %{name: "listen", route: "/listen/mcp"},
       %{name: "speak", route: "/speak/mcp"},

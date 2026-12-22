@@ -227,13 +227,6 @@ defmodule Exhub.Application do
        transport: :streamable_http,
        request_timeout: 600_000,
        session_idle_timeout: 86_400_000 * 365},
-      # Unified computer-use server (nanocua preferred + axcli fallback)
-      {DynamicSupervisor, strategy: :one_for_one, name: Exhub.MCP.ComputerUse.ClientSupervisor},
-      {Exhub.MCP.ComputerUse.Nanocua, []},
-      {Exhub.MCP.ComputerUseServer,
-       transport: :streamable_http,
-       request_timeout: 600_000,
-       session_idle_timeout: 86_400_000 * 365},
       # MCP Emacs Server (buffer operations via WebSocket)
       {Exhub.MCP.EmacsServer,
        transport: :streamable_http,

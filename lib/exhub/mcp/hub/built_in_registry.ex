@@ -43,7 +43,6 @@ defmodule Exhub.MCP.Hub.BuiltInRegistry do
     "memory" => Exhub.MCP.MemoryServer,
     "exhub" => Exhub.MCP.ExhubServer,
     "toonflow" => Exhub.MCP.ToonflowServer,
-    "computer-use" => Exhub.MCP.ComputerUseServer,
     "emacs" => Exhub.MCP.EmacsServer,
     "llm" => Exhub.MCP.LlmServer,
     "lua" => Exhub.MCP.LuaServer,

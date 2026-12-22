@@ -75,7 +75,7 @@ From `retrieve_tools` results:
 | brain       | Obsidian brain vault operations                                                   |
 | exhub       | Exhub self-management (compile, reload, restart)                                  |
 | mac-use     | macOS native app automation via axcli                                             |
-| nanocua     | macOS computer use via nanocua.app (element refs, JPEG screenshots, policy gates) |
+| computer-use | macOS computer use via mcp-computer-use (element refs, JPEG screenshots, policy gates) |
 
 | amap        | Amap map and location services integration                                        |
 | context7    | Pull up-to-date, version-specific documentation and code examples for any library |

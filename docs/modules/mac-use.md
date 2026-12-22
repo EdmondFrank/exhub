@@ -1,11 +1,11 @@
 # Mac-use MCP Server
 
-> **Prefer [`nanocua`](nanocua.md) for computer use.** Nanocua owns its own
-> Accessibility/Screen Recording grants (so screenshots work no matter which
-> agent drives it), returns real JPEGs with a pixel→point mapping, and hands out
-> stable element refs instead of CSS selectors. Keep this server for what
-> nanocua does not cover: `wait`, `scroll_to`, `focus`, `get_attribute`, and a
-> foreground `activate`.
+> **Prefer [`computer-use`](computer-use.md) for computer use.** The external
+> `mcp-computer-use` server owns its own Accessibility/Screen Recording grants
+> (so screenshots work no matter which agent drives it), returns real JPEGs
+> with a pixel→point mapping, and hands out stable element refs instead of
+> CSS selectors. Keep this server for what `computer-use` does not cover or
+> as a fallback.
 
 ## Overview
 

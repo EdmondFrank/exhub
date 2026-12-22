@@ -166,14 +166,15 @@ Provides comprehensive filesystem, editing, process control, and search capabili
 | **Process / Terminal** | `execute_command` (also starts long-running managed processes), `read_process_output`, `interact_with_process`, `list_managed_processes`, `list_processes`, `kill_process` |
 | **Search** | `search_files` — search a codebase: probe-backed semantic code search (default), filename match, or content match |
 
-### Nanocua (macOS Computer Use)
+### Computer Use (macOS)
 
-Computer use for native macOS apps through [nanocua](https://github.com/justrach/nanoui/tree/main/apps/nanocua):
-a small app that owns the Accessibility/Screen Recording grants, plus an agents'
-stdio MCP server registered as the `nanocua` hub upstream.
+Computer use for native macOS apps through the independent
+[mcp-computer-use](https://github.com/EdmondFrank/mcp-computer-use-zig) stdio
+MCP server (Zig on otpz), registered as the `computer-use` hub upstream. It owns
+its Accessibility/Screen Recording grants and exposes 15 tools.
 
 **Usage workflow:**
-1. `retrieve_tools` with the query `nanocua` — or call `nanocua__*` directly.
+1. `retrieve_tools` with the query `computer-use` — or call `computer-use__*` directly.
 2. `list_apps` → `get_ui_tree` (refs like `[12]`, frame in screen points) → act on
    a ref (`click`, `type_text`, `set_value`, `press_key`, `scroll`) → re-read the
    tree or `screenshot` to verify.
@@ -184,21 +185,39 @@ stdio MCP server registered as the `nanocua` hub upstream.
 | Category | Tools |
 |----------|-------|
 | **Discovery** | `list_apps` — running apps with windows, bundle id, frontmost |
-| **Inspection** | `get_ui_tree` (role/title/value/frame per element + ref), `screenshot` (window JPEG, occlusion-proof, pixel→point mapping) |
-| **Interaction** | `click` (by ref, or `x,y`; right/double), `type_text`, `press_key`, `scroll`, `move_mouse` |
+| **Inspection** | `get_ui_tree` (role/title/value/frame per element + ref), `screenshot` (window JPEG, occlusion-proof, pixel→point mapping, optional OCR), `scroll_to`, `get_attribute`, `wait` |
+| **Interaction** | `click` (by ref, or `x,y`; right/double), `type_text`, `press_key`, `scroll`, `move_mouse`, `focus`, `activate` |
 | **Fields / apps** | `set_value` (set text through accessibility), `open_app` |
 
-Action tools are refused until the user turns on **Allow input** in the nanocua
-panel; `whole_screen` additionally needs **Allow whole screen**, and **Stop** kills
-every call. See [docs/modules/nanocua.md](docs/modules/nanocua.md).
+**Tool reference:**
+
+- `list_apps` — list running macOS apps with windows (name, bundle id, pid, frontmost).
+- `get_ui_tree` — read the app's accessibility tree: one line per element with refs like `[12]` (valid until the next `get_ui_tree`); `selector` filters returned lines locally.
+- `screenshot` — capture an app window as JPEG (occlusion-proof); saves to `output` or a temp path and returns `saved_to` + a pixel→point mapping. `selector` captures that element's region; `ocr=true` returns local Vision OCR text instead of an image; `whole_screen` captures the display.
+- `click` — click in the app: `selector`, `ref` (from `get_ui_tree`), or `x,y`; `count=2` double-clicks; coordinate clicks need the app frontmost.
+- `type_text` — type into the focused element, or the element selected by `ref`/`selector`; `clear=true` selects all (cmd+a) and replaces existing text.
+- `press_key` — press a key combo, e.g. `cmd+s`, `shift+tab`, `enter`, `escape`.
+- `scroll` — scroll by `selector` + `direction` (up/down/left/right) + `amount` (lines), or `ref`, or `x,y` with `dx`/`dy` (positive = down/right).
+- `move_mouse` — move/hover the pointer to a `selector`'s element center or `x,y`; the user's pointer stays put unless `whole_screen`.
+- `set_value` — set an element's value via accessibility (e.g. a text field's text), exact and without typing; requires a `ref` from `get_ui_tree`.
+- `open_app` — open an app by name (behind other windows by default); `whole_screen=true` (when allowed) brings it forward.
+- `focus` — focus an element: resolve `selector` to a ref, then click it.
+- `scroll_to` — check whether `selector` is visible in the current tree (on-screen only); errors if not found; use `scroll` to bring off-screen items into view.
+- `get_attribute` — read an attribute of the first element matching `selector`: `role`, `title`, `desc`, `value`, `text`, `ref`, `frame`, `position`, `x`, `y`, `width`, `height`, `disabled`, `focused`, `selected`.
+- `wait` — wait for a `selector` to appear (polls the tree; `timeout` default 10000 ms) or sleep `milliseconds`.
+- `activate` — bring an app to the foreground (requires whole-screen permission); use before coordinate clicks.
+
+Action tools are refused until the user turns on **Allow input** via
+`mcp-computer-use ctl allow input`; whole-screen actions additionally need
+**Allow whole screen**, and **Stop** kills every call. See
+[docs/modules/computer-use.md](docs/modules/computer-use.md).
 
 ### Mac Use
 
 Provides Playwright/Puppeteer-style control over any macOS application using the Accessibility API.
 
-> Fallback for what nanocua does not cover (`wait`, `scroll_to`, `focus`,
-> `get_attribute`, foreground `activate`) and for hosts where the axcli process
-> already holds Accessibility + Screen Recording.
+> Fallback for what `computer-use` does not cover and for hosts where the axcli
+> process already holds Accessibility + Screen Recording.
  Explore UI trees, interact with elements, take screenshots, and automate native apps.
 
 **Usage workflow:**

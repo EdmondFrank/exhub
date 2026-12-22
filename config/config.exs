@@ -36,14 +36,6 @@ config :exhub, :obsidian_vault_path, "~/GTD/PKB"
 # first `probe` on the system PATH.
 config :exhub, :probe_binary, "/usr/local/bin/probe"
 
-# Unified computer-use MCP server (nanocua only; axcli retired). The raw
-# nanocua/mac-use servers are not registered in the hub; this server owns a
-# private nanocua client. `command: nil` resolves ~/Applications/nanocua.app
-# or $NANOCUA_BIN.
-config :exhub, Exhub.MCP.ComputerUse.Nanocua,
-  command: nil,
-  args: ["mcp"]
-
 # Lua code mode (the `lua` MCP server at `/lua/mcp`, tool `code_mode`): evaluate
 # a Lua 5.3 snippet that calls visible MCP tools as functions, in a
 # resource-bounded sandbox. Engine: `Exhub.Lua.Engine`. Set `enabled: false` to
