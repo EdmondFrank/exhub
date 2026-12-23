@@ -330,6 +330,7 @@ defmodule Exhub.MCP.Tools.ImageGen do
 
   defp do_generate(prompt, model, size, params, api_key, frame) do
     extra_body = build_extra_body(model, params)
+    raw_size = size
     size = normalize_size(size, model)
 
     body_map = %{
@@ -383,6 +384,22 @@ defmodule Exhub.MCP.Tools.ImageGen do
          ) do
       {:ok, %HTTPoison.Response{status_code: 200, body: resp_body}} ->
         handle_success(resp_body, model, size, prompt, extra_body, frame)
+
+      {:ok, %HTTPoison.Response{status_code: 400, body: resp_body}} ->
+        fallback = default_size(model)
+
+        # Provider size lists are narrower than @valid_sizes for some models
+        # (e.g. qwen-image-2.0 rejects 768x1024 with "参数无效 'size'"). Retry
+        # once with the model default instead of failing the whole call.
+        if provider_rejects_size?(resp_body) and raw_size != fallback do
+          do_generate(prompt, model, fallback, params, api_key, frame)
+        else
+          resp =
+            Response.tool()
+            |> Response.error("Gitee AI API error (HTTP 400): #{resp_body}")
+
+          {:reply, resp, frame}
+        end
 
       {:ok, %HTTPoison.Response{status_code: status, body: resp_body}} ->
         resp =
@@ -523,6 +540,19 @@ defmodule Exhub.MCP.Tools.ImageGen do
   end
 
   def normalize_size(size, _model), do: size
+
+  @doc "Default `size` for `model`: `2K` for WAN models, `1024x1024` otherwise."
+  @spec default_size(String.t()) :: String.t()
+  def default_size(model) when model in @wan_models, do: "2K"
+  def default_size(_model), do: "1024x1024"
+
+  defp provider_rejects_size?(body) when is_binary(body) do
+    String.contains?(body, "size") and
+      (String.contains?(body, "参数无效") or
+         String.contains?(String.downcase(body), "invalid"))
+  end
+
+  defp provider_rejects_size?(_), do: false
 
   # Map a "WxH" pixel size to the nearest WAN K alias based on the max dimension
   defp pixel_size_to_wan(size) do
