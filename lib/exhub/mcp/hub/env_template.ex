@@ -26,10 +26,12 @@ defmodule Exhub.MCP.Hub.EnvTemplate do
   1. **Process environment** — `System.get_env/1`.
   2. **envless vault** — when the variable is not in the environment, it is
      read from the shared [envless](https://github.com/biliboss/envless) vault
-     via `envless exec --env <env> -- sh -c 'printf %s "$VAR"'`. The secret
-     never touches a shell, argv, the config file, or the ExHub process
-     environment (so it is never inherited by `desktop`/stdio children), and it
-     is never logged.
+     via `envless exec --env <env> -- ...`. Current envless versions redact
+     stored secret values from the child's stdout/stderr, so the child writes
+     the value to a private (0600) temp file that is read and immediately
+     unlinked — never printed to stdout. The secret never touches argv, the
+     config file, or the ExHub process environment (so it is never inherited
+     by `desktop`/stdio children), and it is never logged.
 
   A placeholder resolved by neither source is left literal and a warning naming
   the variable (never its value) is logged, so a misconfiguration is visible
@@ -109,21 +111,58 @@ defmodule Exhub.MCP.Hub.EnvTemplate do
   end
 
   # Reads a single secret from the envless vault. `envless exec` injects the
-  # secrets into the child's environment and the child prints just the requested
-  # one; the value is captured from stdout and never logged.
+  # secrets into the child's environment. Current envless versions redact
+  # stored secret values from the child's stdout/stderr, so the child must not
+  # print the value: it writes it to a private (0600) temp file that we read
+  # and immediately unlink. The value is never logged and never reaches stdout.
   defp vault_get(binary, name) do
-    script = ~s([ -n "$#{name}" ] && printf %s "$#{name}")
-    args = ["exec", "--env", vault_env(), "--", "sh", "-c", script]
+    with {:ok, path} <- private_temp_file() do
+      try do
+        script = ~s([ -n "$#{name}" ] && printf %s "$#{name}" > "$1")
+        args = ["exec", "--env", vault_env(), "--", "sh", "-c", script, "sh", path]
 
-    try do
-      case System.cmd(binary, args, env: [{"ENVLESS_ROOT", vault_root()}]) do
-        {output, 0} -> {:ok, output}
-        {_output, _code} -> {:error, :exit}
+        case System.cmd(binary, args, env: [{"ENVLESS_ROOT", vault_root()}]) do
+          {_output, 0} ->
+            case File.read(path) do
+              {:ok, ""} -> {:error, :empty}
+              {:ok, value} -> {:ok, value}
+              {:error, _} -> {:error, :read_failed}
+            end
+
+          {_output, _code} ->
+            {:error, :exit}
+        end
+      rescue
+        _ -> {:error, :not_found}
+      catch
+        _, _ -> {:error, :not_found}
+      after
+        File.rm(path)
       end
-    rescue
-      _ -> {:error, :not_found}
-    catch
-      _, _ -> {:error, :not_found}
+    end
+  end
+
+  # Creates an empty 0600 file with a unique name under the system temp dir.
+  # `:exclusive` refuses to clobber an existing path (or follow a planted
+  # symlink); the file is empty until the mode is locked down, so no value is
+  # ever written while it is group/world readable.
+  defp private_temp_file do
+    name =
+      "exhub-envtemplate-#{System.unique_integer([:positive])}-#{System.pid()}.secret"
+
+    path = Path.join(System.tmp_dir!(), name)
+
+    with {:ok, fd} <- File.open(path, [:write, :exclusive, :binary]) do
+      File.close(fd)
+
+      case File.chmod(path, 0o600) do
+        :ok ->
+          {:ok, path}
+
+        {:error, _} = error ->
+          File.rm(path)
+          error
+      end
     end
   end
 

@@ -149,10 +149,13 @@ Values resolve in order:
 1. the process environment (`System.get_env/1`);
 2. the shared [envless](https://github.com/biliboss/envless) vault, when the
    variable is not in the environment. The value is read transiently with
-   `envless exec` — the secret never touches a shell, argv, the config file, or
-   the ExHub process environment (so it is never inherited by `desktop`/stdio
-   children) and is never logged. The vault is `$ENVLESS_ROOT` (default
-   `~/GTD`), environment `dev` by default.
+   `envless exec`: the child writes it to a private (0600) temp file that is
+   read and immediately unlinked, because current envless versions redact
+   stored secret values from the child's stdout/stderr (`[REDACTED:KEY]`). The
+   secret never touches argv, the config file, or the ExHub process
+   environment (so it is never inherited by `desktop`/stdio children) and is
+   never logged. The vault is `$ENVLESS_ROOT` (default `~/GTD`), environment
+   `dev` by default.
 
 Tune or disable the vault fallback via application config:
 

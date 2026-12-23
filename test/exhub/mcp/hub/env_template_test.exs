@@ -69,7 +69,19 @@ defmodule Exhub.MCP.Hub.EnvTemplateTest do
 
   describe "envless vault fallback" do
     setup do
-      path = fake_envless(~s(printf %s "vault-val"\n))
+      # Mimic current envless: inject the secret into the child env and mask
+      # occurrences of it in the child's stdout, while writes to a file (the
+      # private temp file EnvTemplate reads) pass through untouched.
+      body = """
+      while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+      shift
+      out=$(env #{@set_var}=vault-val "$@")
+      rc=$?
+      printf '%s' "$out" | sed "s/vault-val/[REDACTED:#{@set_var}]/g"
+      exit $rc
+      """
+
+      path = fake_envless(body)
       on_exit(fn -> File.rm(path) end)
       Application.put_env(:exhub, EnvTemplate, envless: true, envless_path: path)
       :ok
@@ -78,6 +90,19 @@ defmodule Exhub.MCP.Hub.EnvTemplateTest do
     test "reads a value from the vault when it is not in the environment" do
       System.delete_env(@set_var)
       assert EnvTemplate.expand_string("Bearer ${#{@set_var}}") == "Bearer vault-val"
+    end
+
+    test "resolved value is not the stdout-masked placeholder" do
+      System.delete_env(@set_var)
+      resolved = EnvTemplate.expand_string("${#{@set_var}}")
+      refute resolved == "[REDACTED:#{@set_var}]"
+    end
+
+    test "leaves no temp file behind" do
+      System.delete_env(@set_var)
+      before = Path.wildcard(Path.join(System.tmp_dir!(), "exhub-envtemplate-*"))
+      EnvTemplate.expand_string("${#{@set_var}}")
+      assert Path.wildcard(Path.join(System.tmp_dir!(), "exhub-envtemplate-*")) == before
     end
 
     test "the environment takes precedence over the vault" do
