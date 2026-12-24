@@ -49,6 +49,7 @@ defmodule Exhub.Gitee.Dashboard do
           project_limit: pos_integer(),
           issue_limit: pos_integer(),
           notes: pos_integer(),
+          children: pos_integer(),
           purpose: String.t()
         ]
 
@@ -116,7 +117,8 @@ defmodule Exhub.Gitee.Dashboard do
 
   `ref` is the pull request iid or the issue ident; `subject` is the numeric
   project id of a pull request and is ignored for an issue.  Options:
-  `:enterprise_id` (default 1) and `:notes` (timeline page size, default 20).
+  `:enterprise_id` (default 1), `:notes` (timeline page size, default 20)
+  and `:children` (sub-issues page size, default 20).
   The unified diff of a pull request is not part of this payload; `diff/3`
   fetches it on its own, for the dedicated diff buffer.
   """
@@ -127,6 +129,7 @@ defmodule Exhub.Gitee.Dashboard do
   def detail(kind, ref, subject, opts) when kind in ["pull", "issue"] do
     ent_id = Keyword.get(opts, :enterprise_id, 1)
     notes_limit = Keyword.get(opts, :notes, 20)
+    children_limit = Keyword.get(opts, :children, 20)
 
     with {:ok, client} <- client() do
       requests =
@@ -141,7 +144,10 @@ defmodule Exhub.Gitee.Dashboard do
             [
               detail: fn -> GiteeCat.Dashboard.issue(client, ent_id, ref) end,
               notes: fn -> GiteeCat.Dashboard.issue_notes(client, ent_id, ref, notes_limit) end,
-              logs: fn -> GiteeCat.Dashboard.issue_logs(client, ent_id, ref, notes_limit) end
+              logs: fn -> GiteeCat.Dashboard.issue_logs(client, ent_id, ref, notes_limit) end,
+              children: fn ->
+                GiteeCat.Dashboard.issue_children(client, ent_id, ref, per_page: children_limit)
+              end
             ]
         end
 
@@ -298,6 +304,7 @@ defmodule Exhub.Gitee.Dashboard do
   def shape_detail("issue", ref, results) do
     notes = objects(results[:notes])
     logs = objects(results[:logs])
+    children = objects(results[:children])
     timeline = list_of(Map.get(notes, "data")) ++ list_of(Map.get(logs, "data"))
 
     %{
@@ -309,6 +316,8 @@ defmodule Exhub.Gitee.Dashboard do
       "timeline_total" =>
         count_value(Map.get(notes, "total_count")) +
           count_value(Map.get(logs, "total_count")),
+      "sub_issues" => list_of(Map.get(children, "data")),
+      "sub_issues_total" => count_value(Map.get(children, "total_count")),
       "errors" => errors(results)
     }
   end

@@ -56,7 +56,7 @@ Holds :kind, :ref, :subject, :repo, :title and :url.")
 (define-key exhub-gitee-dashboard-detail-mode-map (kbd "d")
   #'exhub-gitee-dashboard-detail-diff)
 (define-key exhub-gitee-dashboard-detail-mode-map (kbd "RET")
-  #'exhub-gitee-dashboard-detail-browse)
+  #'exhub-gitee-dashboard-detail-open-at-point)
 (define-key exhub-gitee-dashboard-detail-mode-map (kbd "q") #'quit-window)
 
 (defun exhub-gitee-dashboard--detail-buffer-name (request)
@@ -198,6 +198,43 @@ the Markdown :body to render below the entry."
         (exhub-gitee-dashboard--insert-timeline-entry entry))
     (insert "暂无评论或事件。\n")))
 
+(defun exhub-gitee-dashboard--sub-issue-rows (issues ent-path)
+  "Return (ROWS . METAS) for sub-issue ISSUES in enterprise path ENT-PATH."
+  (let (rows metas)
+    (dolist (issue issues)
+      (let* ((ident (exhub-gitee-dashboard--get issue "ident"))
+             (title (exhub-gitee-dashboard--get issue "title"))
+             (state (exhub-gitee-dashboard--get (exhub-gitee-dashboard--get issue "issue_state")
+                                               "title"))
+             (assignee (exhub-gitee-dashboard--get issue "assignee"))
+             (owner (or (exhub-gitee-dashboard--get assignee "name")
+                        (exhub-gitee-dashboard--get assignee "username")))
+             (url (if (and ent-path ident)
+                      (format "https://gitee.com/%s/dashboard/issues?id=%s" ent-path ident)
+                    nil)))
+        (push (list (if url
+                        (exhub-gitee-dashboard--link url ident)
+                      (exhub-gitee-dashboard--cell ident))
+                    (exhub-gitee-dashboard--cell title)
+                    (exhub-gitee-dashboard--cell state)
+                    (exhub-gitee-dashboard--cell owner)
+                    (exhub-gitee-dashboard--date
+                     (exhub-gitee-dashboard--get issue "deadline")))
+              rows)
+        (push (list :kind 'issue :ref ident :title title :url url) metas)))
+    (cons (nreverse rows) (nreverse metas))))
+
+(defun exhub-gitee-dashboard--insert-sub-issues (issues total ent-path)
+  "Insert the sub-issues table for ISSUES, out of TOTAL."
+  (insert (format "* 子任务（共 %s 条，显示 %d 条）\n\n"
+                  (exhub-gitee-dashboard--num (or total (length issues)))
+                  (length issues)))
+  (if issues
+      (let ((rm (exhub-gitee-dashboard--sub-issue-rows issues ent-path)))
+        (exhub-gitee-dashboard--insert-table
+         '("编号" "标题" "状态" "负责人" "截止") (car rm) (cdr rm)))
+    (insert "暂无子任务。\n")))
+
 (defun exhub-gitee-dashboard--check-detail (detail)
   "Signal a `user-error' when DETAIL is an API error payload."
   (when (and (null (exhub-gitee-dashboard--get detail "title"))
@@ -315,11 +352,17 @@ the Markdown :body to render below the entry."
     (unless (exhub-gitee-dashboard--insert-markdown description 1)
       (insert "（无描述）\n"))
     (insert "\n")
+    (exhub-gitee-dashboard--insert-sub-issues
+     (exhub-gitee-dashboard--get data "sub_issues")
+     (exhub-gitee-dashboard--get data "sub_issues_total")
+     (or (exhub-gitee-dashboard--path detail "enterprise" "path")
+         (exhub-gitee-dashboard--path detail "enterprise" "path_name")))
+    (insert "\n")
     (exhub-gitee-dashboard--insert-timeline timeline timeline-total)
     (exhub-gitee-dashboard--image-inline)
     (goto-char (point-min))
     (setq header-line-format
-          (format " %s · Issue · %s | 更新 %s | g 刷新  i 图片  o 浏览器  q 退出"
+          (format " %s · Issue · %s | 更新 %s | RET 子任务详情  g 刷新  i 图片  o 浏览器  q 退出"
                   (or ident "-") (or state "-") (or generated "-")))))
 
 (defun exhub-gitee-dashboard--render-detail (request data)
@@ -453,6 +496,15 @@ user-supplied review focus."
     (unless (plist-get request :subject)
       (user-error "No project id for this pull request; its diff is unreachable"))
     (exhub-gitee-dashboard--open-diff request)))
+
+;;;###autoload
+(defun exhub-gitee-dashboard-detail-open-at-point ()
+  "Open the sub-issue on the current line, or browse the item's web page."
+  (interactive)
+  (let ((meta (exhub-gitee-dashboard--row-meta)))
+    (if (and (eq (plist-get meta :kind) 'issue) (plist-get meta :ref))
+        (exhub-gitee-dashboard--open-detail meta)
+      (exhub-gitee-dashboard-detail-browse))))
 
 ;;;###autoload
 (defun exhub-gitee-dashboard-detail-toggle-images ()

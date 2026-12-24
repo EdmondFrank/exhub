@@ -144,6 +144,17 @@ defmodule GiteeCat.Dashboard do
     )
   end
 
+  @doc "Sub-issues: `GET .../issues/<ident>/children?qt=ident`."
+  @spec issue_children(Client.t(), pos_integer(), binary(), keyword()) :: GiteeCat.response()
+  def issue_children(client, ent_id, ident, params \\ []) do
+    get(
+      "enterprises/#{ent_id}/issues/#{ident}/children",
+      client,
+      Keyword.merge([qt: "ident", per_page: 20], params),
+      @one_page
+    )
+  end
+
   @doc "Issue operation log (events): `GET .../issues/<ident>/operate_logs?qt=ident`."
   @spec issue_logs(Client.t(), pos_integer(), binary(), pos_integer()) :: GiteeCat.response()
   def issue_logs(client, ent_id, ident, limit) do

@@ -185,7 +185,8 @@ defmodule Exhub.Router do
     if kind in ["pull", "issue"] and is_binary(ref) and ref != "" do
       opts = [
         enterprise_id: Helpers.parse_int(conn.params["enterprise_id"], 1),
-        notes: Helpers.parse_int(conn.params["notes"], 20)
+        notes: Helpers.parse_int(conn.params["notes"], 20),
+        children: Helpers.parse_int(conn.params["children"], 20)
       ]
 
       case Exhub.Gitee.Dashboard.detail(kind, ref, conn.params["subject"], opts) do

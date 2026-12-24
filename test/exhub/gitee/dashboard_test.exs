@@ -165,6 +165,24 @@ defmodule Exhub.Gitee.DashboardTest do
       assert payload["kind"] == "issue"
       assert Enum.map(payload["timeline"], & &1["content"]) == ["a", "b", "assigned"]
       assert payload["timeline_total"] == 3
+      assert payload["sub_issues"] == []
+      assert payload["sub_issues_total"] == 0
+    end
+
+    test "issue sub-issues are shaped and their failure is non-fatal" do
+      payload =
+        Dashboard.shape_detail("issue", "AI-03", %{
+          detail: %{"title" => "Parent"},
+          children: %{"total_count" => 2, "data" => [%{"ident" => "AI-04"}, %{"ident" => "AI-05"}]}
+        })
+
+      assert Enum.map(payload["sub_issues"], & &1["ident"]) == ["AI-04", "AI-05"]
+      assert payload["sub_issues_total"] == 2
+
+      failed = Dashboard.shape_detail("issue", "AI-03", %{detail: %{}, children: {:error, :boom}})
+      assert failed["sub_issues"] == []
+      assert failed["sub_issues_total"] == 0
+      assert failed["errors"] == %{"children" => ":boom"}
     end
 
     test "a missing timeline section degrades to zero entries" do
