@@ -17,6 +17,8 @@ defmodule Exhub.Router do
   - `POST /cohere/v1/*path` - Proxies to Cohere API
   - `POST /samba/v1/*path` - Proxies to SambaNova API
   - `GET|POST /openai/v1/*path` - Proxies to OpenAI-compatible endpoints with model routing
+  - `POST /v1/responses` - OpenAI Responses API proxy to Moark (Codex; GPT-related models)
+  - `GET /v1/models` - OpenAI-compatible model list proxy to Moark (`/v1/models`, `/v1/models/*path`)
   - `POST /openai/v1/audio/transcriptions` - OpenAI-compatible transcription (MoArk HTTP + WebSocket-only ASR models, e.g. `TeleASR-MultiDialect`)
   - `POST /anthropic/v1/*path` - Proxies to Anthropic API with model routing
   - `GET|POST /bailiancloud/v1/*path` - Proxies to BailianCloud (Aliyun MaaS) API with Bearer token auth
@@ -335,6 +337,62 @@ defmodule Exhub.Router do
     Logger.info("[OpenAI Proxy] #{inspect(model)} \u2192 #{target_url}: #{duration}ms")
     PerformanceTracker.record_llm_proxy(model || "openai", duration, provider: "openai")
     conn
+  end
+
+  # ============================================================================
+  # OpenAI Responses API Proxy Route (Codex → Moark)
+  # ============================================================================
+  #
+  # Codex speaks the OpenAI Responses API (`wire_api = "responses"`, base URL
+  # `.../v1`, i.e. `POST /v1/responses`). GPT-related models are forwarded to
+  # Moark's `/v1/responses` endpoint. The client body is passed through without
+  # the legacy temperature backfill.
+  post "/v1/responses" do
+    model = Helpers.extract_model(conn)
+    target_url = RouterConfig.get_responses_target(model)
+    use_proxy = RouterConfig.use_proxy_for_model?(model)
+    proxy = if use_proxy, do: RouterConfig.get_proxy(), else: ""
+
+    custom_headers =
+      if String.contains?(target_url, "gitee") or String.contains?(target_url, "moark") do
+        RouterConfig.get_pooled_auth_headers(model, :openai, conn.body_params)
+      else
+        token = RouterConfig.get_model_api_key(model)
+        [{"Authorization", "Bearer #{token}"}]
+      end
+
+    options = [
+      custom_headers: custom_headers,
+      path_info: ["responses"],
+      default_temperature: false,
+      client_options: [
+        timeout: RouterConfig.get_timeout(),
+        recv_timeout: RouterConfig.get_timeout(),
+        proxy: proxy
+      ]
+    ]
+
+    start = System.monotonic_time(:millisecond)
+    conn = ProxyPlug.forward_upstream(conn, target_url, options)
+    duration = System.monotonic_time(:millisecond) - start
+    Logger.info("[Responses Proxy] #{inspect(model)} → #{target_url}/responses: #{duration}ms")
+    PerformanceTracker.record_llm_proxy(model || "openai", duration, provider: "openai")
+    conn
+  end
+
+  # ============================================================================
+  # OpenAI-compatible Model List Proxy Route (Codex / model discovery → Moark)
+  # ============================================================================
+  #
+  # ChatGPT desktop / Codex `model_catalog_url` (`GET /v1/models`) and the
+  # `/v1/models/capabilities` subpath are forwarded to Moark so the client can
+  # discover the models available to the configured token.
+  get "/v1/models" do
+    forward_v1_models(conn, ["models"])
+  end
+
+  get "/v1/models/*path" do
+    forward_v1_models(conn, ["models" | conn.path_params["path"] || []])
   end
 
   # ============================================================================
@@ -1496,6 +1554,40 @@ defmodule Exhub.Router do
   # ============================================================================
   # Private Functions - Toonflow UI helpers
   # ============================================================================
+
+  # Proxies the OpenAI-compatible model discovery endpoints to Moark.
+  #
+  # The model-list request carries no model in its body, so the default
+  # Gitee AI / Moark access token is used for authentication.
+  defp forward_v1_models(conn, path_info) do
+    target_url = RouterConfig.default_upstream()
+    token = RouterConfig.get_model_api_key(nil)
+
+    options = [
+      custom_headers: [
+        {"Authorization", "Bearer #{token}"},
+        {"X-Failover-Enabled", "true"}
+      ],
+      path_info: path_info,
+      client_options: [
+        timeout: RouterConfig.get_timeout(),
+        recv_timeout: RouterConfig.get_timeout(),
+        proxy: ""
+      ]
+    ]
+
+    start = System.monotonic_time(:millisecond)
+    conn = ProxyPlug.forward_upstream(conn, target_url, options)
+    duration = System.monotonic_time(:millisecond) - start
+    upstream_path = Enum.join(path_info, "/")
+
+    Logger.info(
+      "[Models Proxy] GET /#{upstream_path} → #{target_url}/#{upstream_path}: #{duration}ms"
+    )
+
+    PerformanceTracker.record_llm_proxy("models", duration, provider: "openai")
+    conn
+  end
 
   defp json_response(conn, status, payload) do
     conn

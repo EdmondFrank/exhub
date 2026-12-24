@@ -73,7 +73,7 @@ defmodule Exhub.ProxyPlug do
         body -> {body, conn}
       end
 
-    body = build_request_body(conn, pre_body)
+    body = build_request_body(conn, pre_body, opts)
 
     model_name = extract_model_name(conn)
     provider = extract_provider(conn.request_path)
@@ -81,8 +81,10 @@ defmodule Exhub.ProxyPlug do
     # Store request body for token tracking
     request_body_for_tracking = body
 
+    path_info = resolve_path_info(conn, opts)
+
     conn
-    |> Map.put(:path_info, conn.path_params["path"])
+    |> Map.put(:path_info, path_info)
     |> ReverseProxyPlug.request(body, params)
     |> case do
       {:ok, resp} when is_function(resp) or is_struct(resp, Stream) or is_list(resp) ->
@@ -195,9 +197,32 @@ defmodule Exhub.ProxyPlug do
     end
   end
 
-  defp build_request_body(conn, pre_body) do
-    # Validate temperature for requests
-    conn = validate_temperature(conn)
+  # Resolves the upstream path_info for a forwarded request.
+  #
+  # An explicit `:path_info` option wins (fixed routes such as `/v1/responses`),
+  # wildcard proxy routes keep their captured `path` param, and everything else
+  # keeps the request's own `path_info`.
+  @doc false
+  def resolve_path_info(conn, opts \\ []) do
+    Keyword.get(opts, :path_info) || (conn.path_params || %{})["path"] || conn.path_info
+  end
+
+  # Builds the forwarding request body.
+  #
+  # Options:
+  #   * `:default_temperature` — when `false`, skips the temperature
+  #     normalisation/backfill. The Responses API (`/v1/responses`) forwards
+  #     the client body untouched (Codex omits `temperature`, and reasoning
+  #     models may reject it).
+  @doc false
+  def build_request_body(conn, pre_body, opts \\ []) do
+    conn =
+      if Keyword.get(opts, :default_temperature, true) do
+        # Validate temperature for requests
+        validate_temperature(conn)
+      else
+        conn
+      end
 
     cond do
       pre_body == "" && Plug.Conn.get_req_header(conn, "content-type") == ["application/json"] ->
@@ -384,6 +409,7 @@ defmodule Exhub.ProxyPlug do
   def extract_provider(path) do
     cond do
       String.contains?(path, "openai") -> "openai"
+      String.contains?(path, "responses") -> "openai"
       String.contains?(path, "anthropic") -> "anthropic"
       String.contains?(path, "groq") -> "groq"
       String.contains?(path, "google") -> "google"

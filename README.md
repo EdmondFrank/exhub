@@ -155,6 +155,29 @@ Exhub is an Elixir-powered enhancement plugin for Emacs, based on WebSocket comm
 
    The `api_base` field can be customized per model while still using SecretVault-managed API keys.
 
+   #### Codex / Responses API Proxy
+
+   ExHub proxies the OpenAI Responses API at `POST /v1/responses` to Moark (`https://api.moark.com/v1/responses`) so Codex (and any OpenAI Responses-compatible client) can use Moark through ExHub. All GPT-related models (`gpt-*`, `chatgpt-*`, and the OpenAI `o1`/`o3`/`o4` families) are routed to Moark by this endpoint.
+
+   Point Codex at ExHub in `~/.codex/config.toml`:
+
+   ```toml
+   model_provider = "ExHub"
+   model = "gpt-5-codex"
+
+   [features]
+   api_key_model_discovery = true
+
+   [model_providers.ExHub]
+   name = "ExHub"
+   wire_api = "responses"
+   base_url = "http://127.0.0.1:9069/v1"
+   model_catalog_url = "http://127.0.0.1:9069/v1/models"
+   experimental_bearer_token = "exhub"
+   ```
+
+   `GET /v1/models` (and `/v1/models/*path`, e.g. `/v1/models/capabilities`) is proxied to Moark's model catalog for dynamic model discovery. The client body is forwarded unchanged (no temperature backfill); authentication is supplied by ExHub using the configured Gitee AI / Moark token pool.
+
    #### Gitee AI Token Pool (optional)
 
    Gitee AI (moark) bills in two modes — per-token and flat per-request. Exhub can automatically pick the cheaper pool per request based on the estimated context size:

@@ -144,6 +144,65 @@ defmodule Exhub.Router.Config do
   end
 
   @doc """
+  Returns whether `model` is an OpenAI GPT-family model identifier.
+
+  Recognises the GPT prefix (`gpt-5`, `gpt-5-codex`, `gpt-4o`, `gpt-oss-120b`),
+  `chatgpt-*`, and the OpenAI o-series (`o1`, `o3`, `o4`, with or without a
+  `-<suffix>`). A `Exhub.Router.ModelVariant` suffix and an optional provider
+  prefix (`openai/gpt-5`) are normalised away first; matching is
+  case-insensitive.
+
+  ## Examples
+
+      iex> Exhub.Router.Config.gpt_model?("gpt-5-codex")
+      true
+
+      iex> Exhub.Router.Config.gpt_model?("openai/gpt-4o")
+      true
+
+      iex> Exhub.Router.Config.gpt_model?("deepseek-v4-pro")
+      false
+  """
+  @spec gpt_model?(model() | nil) :: boolean()
+  def gpt_model?(model) when is_binary(model) do
+    bare =
+      model
+      |> String.split("/")
+      |> List.last()
+      |> Exhub.Router.ModelVariant.normalize()
+      |> String.trim()
+      |> String.downcase()
+
+    String.starts_with?(bare, "gpt") or
+      String.starts_with?(bare, "chatgpt") or
+      Regex.match?(~r/^o[134](-|$)/, bare)
+  end
+
+  def gpt_model?(_model), do: false
+
+  @doc """
+  Returns the target URL for the OpenAI Responses API (`/v1/responses`).
+
+  All GPT-related models (see `gpt_model?/1`) are forwarded to Moark's
+  Responses endpoint; any other model keeps the regular model-to-provider
+  mapping from `get_model_target/1` (which also defaults to Moark).
+
+  ## Examples
+
+      iex> Exhub.Router.Config.get_responses_target("gpt-5-codex")
+      "https://api.moark.com/v1"
+
+      iex> Exhub.Router.Config.get_responses_target("deepseek-v4-pro")
+      "https://api.moark.com/v1"
+  """
+  @spec get_responses_target(model() | nil) :: provider_url()
+  def get_responses_target(nil), do: @default_upstream
+
+  def get_responses_target(model) when is_binary(model) do
+    if gpt_model?(model), do: @default_upstream, else: get_model_target(model)
+  end
+
+  @doc """
   Returns the API key for a given model.
 
   ## Examples
