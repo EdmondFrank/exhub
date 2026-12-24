@@ -39,6 +39,7 @@ defmodule Exhub.MCP.Tools.Look do
   @supported_image_exts ~w(.png .jpg .jpeg .gif .webp .bmp)
 
   @valid_models ~w(
+    kimi-k3.2-flash
     deepseek-v4.1-flash
     kimi-k2.6
     kimi-k2.5
