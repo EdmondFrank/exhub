@@ -1,9 +1,20 @@
 {
-  "provider_order": ["bai", "giteeai", "openrouter", "runinfra", "orcarouter"],
+  "provider_order": [
+    "bai",
+    "giteeai",
+    "gptload",
+    "openrouter",
+    "runinfra",
+    "orcarouter"
+  ],
   "headers": [
     {
-      "models": ["deepseek-*"],
-      "providers": ["openai"],
+      "models": [
+        "deepseek-*"
+      ],
+      "providers": [
+        "openai"
+      ],
       "headers": {
         "X-package-id": "8848"
       }
@@ -11,8 +22,12 @@
   ],
   "reasoning_effort": [
     {
-      "models": ["kimi-k3"],
-      "providers": ["openai"],
+      "models": [
+        "kimi-k3"
+      ],
+      "providers": [
+        "openai"
+      ],
       "effort": "high"
     }
   ]

@@ -53,6 +53,7 @@ case SecretVault.Config.fetch_from_current_env(:exhub) do
       giteeai_request_api_key: giteeai_request_api_key,
       giteeai_pool_threshold: 200_000,
       openai_api_key: openai_api_key,
+      gptload_api_key: fetch_secret.("gptload_api_key"),
       bailiancloud_api_key: fetch_secret.("bailiancloud_api_key"),
       minimax_api_key: fetch_secret.("minimax_api_key"),
       mimo_api_key: fetch_secret.("mimo_api_key"),

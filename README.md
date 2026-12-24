@@ -176,7 +176,7 @@ Exhub is an Elixir-powered enhancement plugin for Emacs, based on WebSocket comm
    experimental_bearer_token = "exhub"
    ```
 
-   `GET /v1/models` (and `/v1/models/*path`, e.g. `/v1/models/capabilities`) is proxied to Moark's model catalog for dynamic model discovery. The client body is forwarded unchanged (no temperature backfill); authentication is supplied by ExHub using the configured Gitee AI / Moark token pool.
+   `GET /v1/models` (and `/v1/models/*path`, e.g. `/v1/models/capabilities`) is proxied to Moark's model catalog for dynamic model discovery (or to GPTLoad when `"gptload"` precedes `"giteeai"` in `provider_order`, or explicitly with `?provider=gptload`). The client body is forwarded unchanged (no temperature backfill); authentication is supplied by ExHub using the configured Gitee AI / Moark token pool.
 
    #### Gitee AI Token Pool (optional)
 
@@ -214,7 +214,7 @@ Exhub is an Elixir-powered enhancement plugin for Emacs, based on WebSocket comm
    - A missing file is treated as empty; malformed JSON or invalid rules are logged and ignored.
    - When custom headers apply to a forwarded request, they are logged (header names only, never values) at `info` level.
    - Changes are picked up automatically (file metadata cache); use `Exhub.Router.Config.reload_router_settings/0` to force reload. See `priv/router.json.example` and `Exhub.Router.Settings`.
-   - Optionally, `provider_order` lists provider names in descending priority order. When a model is supported by multiple providers, the first listed provider is used. An empty or absent list falls back to the built-in order.
+   - Optionally, `provider_order` lists provider names in descending priority order. When a model is supported by multiple providers, the first listed provider is used. An empty or absent list falls back to the built-in order. For `/v1/responses`, GPT models are served by `giteeai` (Moark) and `gptload` (`https://gptload.adekang.cc/v1`, always routed through the configured HTTP proxy); put `"gptload"` before `"giteeai"` to prefer GPTLoad.
 
    #### Other Optional Configuration
 

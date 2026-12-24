@@ -47,7 +47,8 @@ defmodule Exhub.LLMModels do
     runinfra: "https://api.runinfra.ai/v1",
     orcarouter: "https://api.orcarouter.ai/v1",
     bai: "https://api.b.ai/v1",
-    amd: "https://developer.amd.com.cn/radeon/api/v1"
+    amd: "https://developer.amd.com.cn/radeon/api/v1",
+    gptload: "https://gptload.adekang.cc/v1"
   }
 
   @default_upstream "https://api.moark.com/v1"

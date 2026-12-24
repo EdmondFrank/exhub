@@ -65,6 +65,7 @@ defmodule Exhub.Router.Config do
   @minimax_models LLMModels.minimax_models()
   @mimo_models LLMModels.mimo_models()
   @openrouter_models LLMModels.openrouter_models()
+  @gptload_target LLMModels.provider_url(:gptload)
   @kiro_models LLMModels.kiro_models()
   @nvidia_models LLMModels.nvidia_models()
   @runinfra_models LLMModels.runinfra_models()
@@ -128,6 +129,7 @@ defmodule Exhub.Router.Config do
 
   def get_model_target(model) when is_binary(model) do
     case provider_for_model(model) do
+      :gptload -> @gptload_target
       :bai -> @provider_urls.bai
       :amd -> @provider_urls.amd
       :giteeai -> @provider_urls.giteeai
@@ -183,9 +185,11 @@ defmodule Exhub.Router.Config do
   @doc """
   Returns the target URL for the OpenAI Responses API (`/v1/responses`).
 
-  All GPT-related models (see `gpt_model?/1`) are forwarded to Moark's
-  Responses endpoint; any other model keeps the regular model-to-provider
-  mapping from `get_model_target/1` (which also defaults to Moark).
+  GPT-related models (see `gpt_model?/1`) choose between Moark (`:giteeai`)
+  and the GPTLoad upstream (`:gptload`) using `provider_order` from the
+  runtime router settings (`router.json`), defaulting to Moark first when
+  unconfigured. Any other model keeps the regular model-to-provider mapping
+  from `get_model_target/1` (which also defaults to Moark).
 
   ## Examples
 
@@ -199,7 +203,80 @@ defmodule Exhub.Router.Config do
   def get_responses_target(nil), do: @default_upstream
 
   def get_responses_target(model) when is_binary(model) do
-    if gpt_model?(model), do: @default_upstream, else: get_model_target(model)
+    cond do
+      not gpt_model?(model) -> get_model_target(model)
+      responses_provider_for_model(model) == :gptload -> @gptload_target
+      true -> @default_upstream
+    end
+  end
+
+  @doc """
+  Returns the provider atom serving `model` on `/v1/responses` (`:giteeai`
+  for Moark or `:gptload`), honoring `provider_order` in `router.json`.
+  """
+  @spec responses_provider_for_model(model() | nil) :: atom()
+  def responses_provider_for_model(model) when is_binary(model) do
+    if gpt_model?(model) do
+      configured =
+        case Exhub.Router.Settings.provider_order() do
+          [] -> []
+          order -> Enum.filter(order, &(&1 in [:giteeai, :gptload]))
+        end
+
+      configured
+      |> Enum.concat([:giteeai, :gptload])
+      |> Enum.uniq()
+      |> List.first()
+    else
+      provider_for_model(model || "")
+    end
+  end
+
+  def responses_provider_for_model(_model), do: :giteeai
+
+  @doc """
+  Returns the API key for a `/v1/responses` request to `model`.
+  """
+  @spec get_responses_api_key(model() | nil) :: api_key()
+  def get_responses_api_key(model) do
+    if responses_provider_for_model(model) == :gptload do
+      get_gptload_api_key()
+    else
+      get_model_api_key(model)
+    end
+  end
+
+  @doc """
+  Returns the provider serving `GET /v1/models` (`:giteeai` or `:gptload`).
+  An explicit `requested` provider ("gptload", "giteeai" or "moark") wins;
+  otherwise `provider_order` in `router.json` decides, defaulting to Moark.
+  """
+  @spec models_provider(String.t() | nil) :: :giteeai | :gptload
+  def models_provider(requested \\ nil)
+  def models_provider("gptload"), do: :gptload
+  def models_provider("giteeai"), do: :giteeai
+  def models_provider("moark"), do: :giteeai
+
+  def models_provider(_requested) do
+    configured =
+      case Exhub.Router.Settings.provider_order() do
+        [] -> []
+        order -> Enum.filter(order, &(&1 in [:giteeai, :gptload]))
+      end
+
+    (configured ++ [:giteeai, :gptload])
+    |> Enum.uniq()
+    |> List.first()
+  end
+
+  @doc """
+  Returns whether `/v1/responses` requests for `model` must use the HTTP proxy.
+  The GPTLoad upstream always goes through the configured proxy.
+  """
+  @spec use_proxy_for_responses?(model() | nil) :: boolean()
+  def use_proxy_for_responses?(model) do
+    responses_provider_for_model(model) == :gptload or
+      (is_binary(model) and use_proxy_for_model?(model))
   end
 
   @doc """
@@ -220,6 +297,7 @@ defmodule Exhub.Router.Config do
 
   def get_model_api_key(model) when is_binary(model) do
     case provider_for_model(model) do
+      :gptload -> get_gptload_api_key()
       :bai -> Application.get_env(:exhub, :bai_api_key, "")
       :amd -> Application.get_env(:exhub, :amd_api_key, "")
       :giteeai -> Application.get_env(:exhub, :giteeai_api_key, "")
@@ -324,6 +402,19 @@ defmodule Exhub.Router.Config do
       :openai -> build_openai_headers(model, token)
       :anthropic -> build_anthropic_headers(model, token)
     end
+  end
+
+  @doc """
+  Returns the API key for the GPTLoad upstream, falling back to
+  `:openai_api_key` when `:gptload_api_key` is unset.
+  """
+  @spec get_gptload_api_key() :: api_key()
+  def get_gptload_api_key do
+    key = Application.get_env(:exhub, :gptload_api_key)
+
+    if is_binary(key) and key != "" and key != "your token",
+      do: key,
+      else: Application.get_env(:exhub, :openai_api_key, "")
   end
 
   defp build_openai_headers(model, token) do
@@ -469,6 +560,7 @@ defmodule Exhub.Router.Config do
     end)
   end
 
+  defp provider_matches?(:gptload, model), do: gpt_model?(model) and model not in @giteeai_models
   defp provider_matches?(:bai, model), do: model in @bai_models
 
   defp provider_matches?(:amd, model), do: model in @amd_models
@@ -673,6 +765,7 @@ defmodule Exhub.Router.Config do
     )
 
     Application.put_env(:exhub, :openai_api_key, fetch_secret.("openai_api_key"))
+    Application.put_env(:exhub, :gptload_api_key, fetch_secret.("gptload_api_key"))
 
     Application.put_env(:exhub, :bailiancloud_api_key, fetch_secret.("bailiancloud_api_key"))
     Application.put_env(:exhub, :minimax_api_key, fetch_secret.("minimax_api_key"))

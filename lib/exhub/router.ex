@@ -346,19 +346,20 @@ defmodule Exhub.Router do
   #
   # Codex speaks the OpenAI Responses API (`wire_api = "responses"`, base URL
   # `.../v1`, i.e. `POST /v1/responses`). GPT-related models are forwarded to
-  # Moark's `/v1/responses` endpoint. The client body is passed through without
+  # Moark and GPTLoad by `provider_order` in `router.json`; GPTLoad always uses
+  # the configured HTTP proxy. The client body is passed through without
   # the legacy temperature backfill.
   post "/v1/responses" do
     model = Helpers.extract_model(conn)
     target_url = RouterConfig.get_responses_target(model)
-    use_proxy = RouterConfig.use_proxy_for_model?(model)
+    use_proxy = RouterConfig.use_proxy_for_responses?(model)
     proxy = if use_proxy, do: RouterConfig.get_proxy(), else: ""
 
     custom_headers =
       if String.contains?(target_url, "gitee") or String.contains?(target_url, "moark") do
         RouterConfig.get_pooled_auth_headers(model, :openai, conn.body_params)
       else
-        token = RouterConfig.get_model_api_key(model)
+        token = RouterConfig.get_responses_api_key(model)
         [{"Authorization", "Bearer #{token}"}]
       end
 
@@ -1556,24 +1557,34 @@ defmodule Exhub.Router do
   # Private Functions - Toonflow UI helpers
   # ============================================================================
 
-  # Proxies the OpenAI-compatible model discovery endpoints to Moark.
-  #
-  # The model-list request carries no model in its body, so the default
-  # Gitee AI / Moark access token is used for authentication.
+  # Proxies the OpenAI-compatible model discovery endpoints to Moark or
+  # GPTLoad, chosen by `provider_order` in `router.json` or `?provider=`.
   defp forward_v1_models(conn, path_info) do
-    target_url = RouterConfig.default_upstream()
-    token = RouterConfig.get_model_api_key(nil)
+    conn = Plug.Conn.fetch_query_params(conn)
+    provider = RouterConfig.models_provider(conn.query_params["provider"])
+
+    {target_url, custom_headers, proxy} =
+      case provider do
+        :gptload ->
+          token = RouterConfig.get_gptload_api_key()
+
+          {RouterConfig.provider_urls()[:gptload], [{"Authorization", "Bearer #{token}"}],
+           RouterConfig.get_proxy()}
+
+        _ ->
+          token = RouterConfig.get_model_api_key(nil)
+
+          {RouterConfig.default_upstream(),
+           [{"Authorization", "Bearer #{token}"}, {"X-Failover-Enabled", "true"}], ""}
+      end
 
     options = [
-      custom_headers: [
-        {"Authorization", "Bearer #{token}"},
-        {"X-Failover-Enabled", "true"}
-      ],
+      custom_headers: custom_headers,
       path_info: path_info,
       client_options: [
         timeout: RouterConfig.get_timeout(),
         recv_timeout: RouterConfig.get_timeout(),
-        proxy: ""
+        proxy: proxy
       ]
     ]
 
@@ -1583,7 +1594,7 @@ defmodule Exhub.Router do
     upstream_path = Enum.join(path_info, "/")
 
     Logger.info(
-      "[Models Proxy] GET /#{upstream_path} → #{target_url}/#{upstream_path}: #{duration}ms"
+      "[Models Proxy] GET /#{upstream_path} (#{provider}) → #{target_url}/#{upstream_path}: #{duration}ms"
     )
 
     PerformanceTracker.record_llm_proxy("models", duration, provider: "openai")
